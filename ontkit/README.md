@@ -12,6 +12,7 @@
 | 烽火 HG6042A1 | 烽火 | FiberHome | 8080 | `telnetenable.cgi?key=<MAC>` | 有公开案例，未复现 |
 | 华为 HS8145X6 | 华为 | 华为 ssmp | 80 | Web 登录 → 开 Telnet | 实验性 |
 | 华为 B866-L1 | 华为 | 华为 ssmp | 80 | 同上 | 实验性 |
+| 中兴 ZXHN F450 | 中兴（天翼网关） | **ZTE LuCI 分支** | 80（门户 8080） | `/cgi-bin/luci/admin/storage/` 三接口外带 | ✅ 本人真机验证 |
 
 > 判断依据：UNG853H 的超级密码社区方法围绕 `lastgood.xml` 展开，`sidbg`/`sendcmd`/`webFac` 是中兴方案的标志性组件；G7615 直接命中 zteOnu 的支持列表；HS8145X6 / B866-L1 为华为 ssmp 体系，登录与 Telnet 机制与中兴完全不同，因此单列一套引擎。
 
@@ -83,6 +84,24 @@ sidbg 1 DB decry /userconfig/cfg/db_user_cfg.xml
 - 开启入口各固件不同，工具会依次尝试 `/onttelnet.cgi`、`/enableTelnet.cgi` 等，失败则提示在 Web「安全 → 设备访问控制」手动开启
 
 华为的 `su` 密码由设备序列号推导，各版本算法不一，本工具**未内置**该算法，避免给出不可靠结果。
+
+## 中兴 LuCI 分支流程（F450 等天翼网关）
+
+管理面不是 `.gch`，也没有 `webFac`，`telnet.gch` 与 23 端口一律不可用；靠 LuCI 存储模块的三个
+接口把文件"搬"到 Web 根目录再下载。
+
+```bash
+python3 -m ontkit luci -H 192.168.1.1 -u useradmin -P '贴纸密码' --docroot
+python3 -m ontkit luci -H 192.168.1.1 -u useradmin -P '贴纸密码' --cat /etc/shadow --no-decode
+python3 -m ontkit luci -H 192.168.1.1 -u useradmin -P '贴纸密码' --extract
+```
+
+链路：`openFolder` 列目录 → `copyMove` 复制到 docroot → `rename` 改 `.png` 绕过后缀白名单 →
+`GET` 下载 → `deleteFiles` 复原。三个要点：
+
+- `rename`/`copyMove` 对不存在的目标目录**静默丢弃**且仍返回成功，所以成功判据只能是 `GET` 200 且字节非 0
+- `token` 必须从 storage 页面实时提取，过期值一律 403
+- 配置包 `db_user_cfg.xml` **不是加密**，是「72 字节头 + 分块 zlib」：`0x04` 处明文总长、`0x48` 起 `78 da`，用 `decode_cfg()` 逐段解压，**不要**去试 `zte_factory` 的密钥池
 
 ## 已知限制
 

@@ -20,6 +20,7 @@ ontkit/             # 多厂商适配包
 ├── cli.py          #   probe / zte / huawei 三个子命令
 ├── zte_factory.py  #   中兴 webFac 工厂模式（AES-ECB 协议）
 ├── zte_web.py      #   中兴 .gch 登录、配置解密、凭据提取
+├── zte_luci.py     #   中兴 LuCI 分支（F450 等天翼网关）存储接口外带
 ├── huawei.py       #   华为 ssmp 登录、开 Telnet（实验性）
 └── core.py         #   HTTP 会话 + Telnet 客户端
 models/             # 按型号的入口脚本（自动补默认端口）
@@ -241,6 +242,7 @@ http://<光猫IP>/getpage.gch?pid=1002&nextpage=tele_sec_tserver_t.gch
 | UNG953h1-S | 📄 公开案例 | Telnet 默认 `useradmin/useradmin`；配置解密用 `lastgood.xml` | [cnblogs](https://www.cnblogs.com/Prego/p/22631311) |
 | HG6042A1 | 📄 公开案例 | **烽火**：`/cgi-bin/telnetenable.cgi?telnetenable=1&key=<MAC>`，登录 `admin/Fh@<MAC后6位>`，`load_cli factory` → `show admin_pwd` | [阿凡博客](https://blog.iafan.com/post-6.html) |
 | GM232 | 📄 公开案例 | `telnet.gch` **必须把 `%` 编码成 `%25`**；Telnet 口令在 `config.bin` 备份里（RouterPassView 搜 `TS_UPwd`） | [萝卜头论坛](https://bbs.luobotou.org/forum.php?mod=viewthread&tid=49623) |
+| ZXHN F450 | ✅ 真机验证 | **LuCI 分支**：`openFolder` → `copyMove` → `rename`（改 `.png` 绕后缀白名单）→ `GET` docroot 下载 `/userconfig/cfg/db_user_cfg.xml`；docroot `/home/httpd/public`；配置包为「72 字节头 + 分块 zlib」，非加密 | 本人实测（V2.0.0P1T1） |
 | UNP720Z | ⚠️ 未验证 | 仅知 `telnet.gch` 成功但 Telnet 账号不同 | issue 反馈 |
 | SK-D740L | ❌ 无资料 | 仅知 23 端口未开 | issue 反馈 |
 
