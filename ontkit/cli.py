@@ -56,6 +56,11 @@ def cmd_probe(a):
             verdict.append("unionman")
         if "fiberhome" in low or "fhdata" in low:
             verdict.append("fiberhome")
+            log("DATA", "  特征：烽火（页面自带 fiberhome/fhdata 字样）")
+        elif ("get_factory_mode" in low or "login_cm.html" in low
+              or "util_global_vars.js" in low):
+            verdict.append("fiberhome")
+            log("DATA", "  特征：烽火 thttpd + cgi-bin/ajax 框架（首页只有 get_factory_mode 跳转）")
         if "cgi-bin/luci" in low or "luci-static" in low:
             verdict.append("luci")
             log("DATA", "  特征：LuCI（电信天翼网关常见，原生界面多在 8080）")
@@ -64,19 +69,26 @@ def cmd_probe(a):
             log("DATA", "  特征：中兴 Mini web server（可能无 telnet.gch）")
         try:
             wf, wst = h.post("/webFac", "SendSq.gch", raw=False)
-            log("DATA", "  /webFac → %s" % wst)
-            if wst in (200, 400):
-                verdict.append("zte-factory")
+            wf = (wf or "").strip()
+            # 有些固件的 8080 上是通用 JSON 服务（Jetty 等），对任意路径都回 200
+            # + no_cmd_match，不能据此判定成 webFac 协议。
+            if wf == "no_cmd_match" or wf.startswith("no_cmd"):
+                log("DATA", "  /webFac → %s（通用 JSON 应答，非 webFac 协议）" % wst)
+            else:
+                log("DATA", "  /webFac → %s" % wst)
+                if wst in (200, 400):
+                    verdict.append("zte-factory")
         except Exception:
             pass
 
     family = "unknown"
-    if any("zte" in v for v in verdict):
+    # 烽火的页面特征比「8080 上有 JSON 服务」这类弱信号可靠，优先判烽火
+    if any("fiberhome" in v for v in verdict):
+        family = "fiberhome"
+    elif any("zte" in v for v in verdict):
         family = "zte"
     elif any("huawei" in v for v in verdict):
         family = "huawei"
-    elif any("fiberhome" in v for v in verdict):
-        family = "fiberhome"
     log("INFO", "判定家族：%s" % family)
     if "luci" in verdict:
         log("HINT", "这是电信天翼网关的 LuCI 界面，中兴原生界面通常在 :8080：")

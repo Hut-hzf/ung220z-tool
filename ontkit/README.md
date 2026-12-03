@@ -10,6 +10,7 @@
 | 吉比特 H3-2 | 吉比特 | ZTE 系 | 80 | `.gch` + `sendcmd` | 推断，待真机验证 |
 | 中兴 ZXHN G7615 | 中兴 | ZTE 系 | 8080 | `webFac` 工厂模式 | 协议已按公开实现移植 |
 | 烽火 HG6042A1 / HG6543C1 | 烽火 | FiberHome | 8080 | `telnetenable.cgi?key=<MAC>` | 有公开案例，未复现 |
+| 烽火 HG6145D1 | 烽火（移动定制） | FiberHome | 80 | `telnetenable.cgi?key=<br0 MAC>` | ✅ 真机验证 |
 | 中兴 F7615UV3b / F673AV9a / F650 / G7611V2 / GS3202 | 中兴 | ZTE | 8080 | `webFac` 工厂模式 | 未验证 |
 | 九联 UNG953H-S | 九联 | HSAN webcmcc | 80 | `web_gen_dh_key.cgi` 会话密钥 | 有公开脚本（PR #8） |
 | 华为 HS8145X6 | 华为 | 华为 ssmp | 80 | Web 登录 → 开 Telnet | 实验性 |
@@ -137,10 +138,21 @@ python3 -m ontkit huawei -H 192.168.1.1
 python3 -m ontkit fiberhome -H 192.168.1.1 -m AA:BB:CC:DD:EE:FF
 ```
 
-1. `GET http://<ip>:8080/cgi-bin/telnetenable.cgi?telnetenable=1&key=<MAC大写12位>`
-2. Telnet：`admin` / `Fh@<MAC 后六位大写>`
+1. `GET http://<ip>/cgi-bin/telnetenable.cgi?telnetenable=1&key=<MAC大写12位>`
+   —— `enable_telnet()` 会自动在 **80 / 8080** 之间试，并对 **标签 MAC、+1、-1** 三个候选各试一遍；
+   成功判定只看页面里的 `if( '1' == '1' )`，HTTP 200 不代表成功
+2. Telnet：`admin` / `Fh@<开启成功那个 MAC 的后六位大写>`
 3. `load_cli factory` → `show admin_name` / `show admin_pwd`
 4. 需要 su 时：`root` / `hg2x0`（部分固件）
+
+HG6145D1（移动定制，RP0301）实测差异：
+
+| 项 | 老机型（HG6042A1/HG6543C1） | HG6145D1 |
+|---|---|---|
+| 管理页端口 | 8080 | **80**（8080 是 Jetty 的另一个 JSON 服务，对任意路径回 `no_cmd_match`） |
+| telnetenable 的 key | 标签 MAC | **br0 MAC = 标签 MAC +1**（`show all` 里 `onu_mac` 与 `br0_mac` 差 1） |
+| Web 登录 | — | `POST /cgi-bin/ajax`（`ajaxmethod=do_login`，密码 base64，带 `sessionid`），**只吃 HTTP/1.0** |
+| 权限账户 | — | Web 超管 `telecomadmin`；普通用户 `user`（口令印在设备标签） |
 
 ## 其他机型的公开案例
 
