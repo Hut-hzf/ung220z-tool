@@ -212,6 +212,19 @@ def cmd_huawei(a):
     return 0
 
 
+# ─────────────────────────── zhaoneng ───────────────────────────
+def cmd_zhaoneng(a):
+    from . import zhaoneng
+
+    log("INFO", "兆能/吉比特流程  目标 %s:%d" % (a.host, a.port))
+    got = zhaoneng.run(a.host, a.port, a.timeout)
+    if not got:
+        log("WARN", "兆能流程未成功")
+        return 4
+    log("DATA", "Web 超管账号 %s / %s" % got)
+    return 0
+
+
 def _local_macs():
     """尽量拿到本机网卡 MAC；Linux 用 ioctl，其它平台退到 uuid.getnode()。"""
     macs = []
@@ -295,6 +308,12 @@ def main(argv=None):
     h.add_argument("-P", "--password", default=None)
     h.add_argument("--mode", choices=["web", "telnet", "both"], default="both")
     h.set_defaults(func=cmd_huawei)
+
+    zn = sub.add_parser("zhaoneng", help="兆能/吉比特：闸门页开 Telnet 并读超管口令")
+    zn.add_argument("-H", "--host", required=True)
+    zn.add_argument("-p", "--port", type=int, default=80, help="Web 端口，默认 80")
+    zn.add_argument("--timeout", type=float, default=8.0, help="网络超时秒数，默认 8")
+    zn.set_defaults(func=cmd_zhaoneng)
 
     a = ap.parse_args(argv)
     return a.func(a)

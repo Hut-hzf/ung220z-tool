@@ -3,7 +3,7 @@
 光猫（ONT）凭据自查工具箱：**UNG220Z 一键提取**，另含多厂商适配包 `ontkit`
 （中兴 / 烽火 / 华为 / 九联），以及固件指纹识别与分家族排障建议。
 
-支持机型与验证状态见 [机型兼容性](#机型兼容性)，其中只有 UNG220Z 经过真机验证。
+支持机型与验证状态见 [机型兼容性](#机型兼容性)，其中 UNG220Z、ZN-N11 经过真机验证。
 
 > ⚠️ 仅用于**你自己的设备**，用于找回自己忘记的管理密码、迁移宽带配置或安全自查。
 > 未经授权对他人设备使用属于违法行为，作者不承担任何责任。
@@ -38,7 +38,7 @@ ontkit/             # 多厂商适配包
 ├── huawei.py       #   华为 ssmp 登录、开 Telnet（实验性）
 └── core.py         #   HTTP 会话 + Telnet 客户端
 models/             # 按型号的入口脚本（自动补默认端口）
-├── ung853h.py  h3_2.py  g7615.py  hs8145x6.py  b866l1.py
+├── ung853h.py  h3_2.py  g7615.py  hs8145x6.py  b866l1.py  zn_n11.py
 ```
 
 ## 一条命令搞定：自动识别 + 分发
@@ -172,6 +172,11 @@ python3 -m ontkit zte -H 192.168.1.1 -p 8080 --mode factory --enable-telnet
 
 # 华为系（HS8145X6 / B866-L1 等）
 python3 -m ontkit huawei -H 192.168.1.1
+
+# 兆能/吉比特（ZN-N11 等）：闸门页开 Telnet → 固定凭据 → tcapi 读超密
+python3 -m ontkit zhaoneng -H 192.168.1.1
+# 或按型号
+python3 models/zn_n11.py -H 192.168.1.1
 ```
 
 按型号直接跑：
@@ -346,12 +351,13 @@ python3 models/g7611v2.py -H 192.168.1.1 --mode factory --set-admin 'CMCCAdmin:a
 
 ## 机型兼容性
 
-> **只有 UNG220Z 是作者真机验证的。** 其余型号来自社区公开案例或 issue 日志，
+> **UNG220Z（作者）与 ZN-N11（2026-12-03 实测）为真机验证。** 其余型号来自社区公开案例或 issue 日志，
 > 标注 📄 表示「有别人的成功记录，但我没有复现」。
 
 | 型号 | 状态 | 关键方法 | 来源 |
 |---|---|---|---|
 | UNG220Z | ✅ 真机验证 | `telnet.gch` → 越权读账号 → `sidbg` 解密 | 本项目实测 |
+| ZN-N11（兆能） | ✅ 真机验证 | `getGateHide.cgi` 开 Telnet → 固定凭据登录 → `tcapi get web_passwd` | 2026-12-03 实测 |
 | UNG953h1-S | 📄 公开案例 | Telnet 默认 `useradmin/useradmin`；配置解密用 `lastgood.xml` | [cnblogs](https://www.cnblogs.com/Prego/p/22631311) |
 | HG6042A1 | 📄 公开案例 | **烽火**：`/cgi-bin/telnetenable.cgi?telnetenable=1&key=<MAC>`，登录 `admin/Fh@<MAC后6位>`，`load_cli factory` → `show admin_pwd` | [阿凡博客](https://blog.iafan.com/post-6.html) |
 | GM232 | 📄 公开案例 | `telnet.gch` **必须把 `%` 编码成 `%25`**；Telnet 口令在 `config.bin` 备份里（RouterPassView 搜 `TS_UPwd`） | [萝卜头论坛](https://bbs.luobotou.org/forum.php?mod=viewthread&tid=49623) |
