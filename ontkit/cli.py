@@ -49,9 +49,9 @@ def cmd_probe(a):
         if "getpage.gch" in low or "frm_logintoken" in low:
             verdict.append("zte(.gch)")
             log("DATA", "  特征：中兴 .gch 框架")
-        if "ssmp" in low:
+        if "ssmp" in low or "cu.html" in low or "getrandcount" in low:
             verdict.append("huawei(ssmp)")
-            log("DATA", "  特征：华为 ssmp 框架")
+            log("DATA", "  特征：华为 ssmp / 联通 CU 登录页")
         if "unionman" in low:
             verdict.append("unionman")
         if "fiberhome" in low or "fhdata" in low:
@@ -178,7 +178,7 @@ def cmd_huawei(a):
     log("INFO", "华为系流程  目标 %s:%d" % (a.host, a.port))
     w = huawei.HuaweiWeb(a.host, a.port)
     w.fingerprint()
-    entry, kind = w.detect_entry()
+    entry, kind = w.detect_entry(a.user)
 
     got = None
     if a.user and a.password:
@@ -191,14 +191,22 @@ def cmd_huawei(a):
                 entry = other
         if res == "ok":
             got = (a.user, a.password, entry)
-    if not got and a.mode in ("web", "both"):
+
+    if not got and a.try_defaults:
         got = w.try_default_accounts()
     if not got:
         log("WARN", "Web 未登录成功，后续步骤可能受限")
         log("HINT", "联通系超管入口是 http://%s/cu.html（/ 是普通用户页），默认 CUAdmin/CUAdmin" % a.host)
-        log("HINT", "若超管口令被改且设备未注册，可用普通账号执行「恢复默认配置」回到出厂口令")
+        log("HINT", "普通账号请显式指定 -u user -P '密码'；默认口令不会自动尝试（避免触发锁定）")
+        if not a.password:
+            log("HINT", "确认账号后可用 --try-defaults 显式尝试默认口令表")
+    else:
+        log("DATA", "可用账号 %s / %s（入口 %s）" % got)
 
-    if a.mode in ("web", "both"):
+    if a.audit:
+        _print_audit(w.audit())
+
+    if a.enable_telnet:
         w.enable_telnet()
 
     if a.mode in ("telnet", "both"):
@@ -210,6 +218,17 @@ def cmd_huawei(a):
             log("WARN", "Telnet 未开放或凭据不符")
             print(huawei.SU_HINT)
     return 0
+
+
+def _print_audit(info):
+    log("DATA", "登录状态：%s（入口 %s）" % (
+        "已登录" if info.get("authenticated") else "未登录", info.get("entry") or "-"))
+    menu = info.get("menu") or []
+    log("DATA", "菜单 %d 项" % len(menu))
+    for p in info.get("pages") or []:
+        log("DATA", "  %-24s %s %6d 字节  控件=%d  %s" % (
+            p.get("name", "")[:24], p.get("status", 0), p.get("size", 0),
+            p.get("controls", 0), p.get("url", "")))
 
 
 def _local_macs():
@@ -294,6 +313,12 @@ def main(argv=None):
     h.add_argument("-u", "--user", default=None)
     h.add_argument("-P", "--password", default=None)
     h.add_argument("--mode", choices=["web", "telnet", "both"], default="both")
+    h.add_argument("--audit", action="store_true",
+                   help="只读枚举登录后的菜单与页面，不修改设备设置")
+    h.add_argument("--try-defaults", action="store_true",
+                   help="显式尝试默认口令表（每账号 1 次；部分设备 3 次失败即锁定）")
+    h.add_argument("--enable-telnet", action="store_true",
+                   help="尝试开启 Telnet（会写入设备配置，默认不做）")
     h.set_defaults(func=cmd_huawei)
 
     a = ap.parse_args(argv)

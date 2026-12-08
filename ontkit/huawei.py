@@ -16,8 +16,22 @@
   * 联通默认超管：`CUAdmin / CUAdmin`（在 /cu.html 上）。
   * 该固件的 Web 层**没有**修改管理员口令的入口，只能装维/TR-069 下发；
     口令被改且设备未注册时，「恢复默认配置」是最实际的兜底。
+
+WO-37 / OptiXstar V175（V5R023C10S330，CfgFtWord=HLJCU）实测补充：
+  * `/` 与 `/cu.html` 返回同一张登录页（29939 字节，普通/超管表单都在），
+    入口必须按**账号类型**选，不能按页面特征猜。
+  * 已登录时 `/CtcApp/preindex.asp`、`/html/ssmp/common/status.asp` 仍返回 403，
+    不能用来判定登录；改用 `/index.asp`、`/frame.asp`、设备信息页。
+  * 失败 3 次即锁定（`errloginlockNum=3`）。因此默认口令表改为显式
+    `--try-defaults` 才执行，`--enable-telnet` 也改为显式开关。
+  * `x.X_HW_Token` 是 **40 位十六进制**（如 4f1e900a…），不是纯数字；
+    早期实现按 `\D` 过滤会删掉字母，导致登录必失败。
+  * 登录页 JS 提交前会写 `Cookie=body:Language:chinese:id=-1` 和
+    `MenuJumpIndex=0`，服务端会校验，脚本必须一并带上。
+  * `--audit` 只读枚举登录后的菜单/页面，不写入任何设置。
 """
 import base64
+import http.cookiejar
 import re
 
 from .core import Http, Telnet, log
@@ -33,7 +47,22 @@ DEFAULT_ACCOUNTS = [
     ("root", "admin", "/"),
 ]
 
-ENTRY_PATHS = [("/cu.html", ("管理员账户", "CtcApp")), ("/", ("用户账户", "ssmp"))]
+# 普通账号优先 /，超管账号优先 /cu.html。WO-37 上两者返回同一张合并登录页，
+# 所以这里按账号类型排序，而不是按页面特征猜。
+ENTRY_PATHS = [
+    ("/", ("用户账户", "ssmp", "txt_normalUsername")),
+    ("/cu.html", ("管理员账户", "CtcApp", "txt_Password")),
+]
+ADMIN_USERS = ("cuadmin", "telecomadmin", "cmccadmin", "root")
+
+# 登录后判定：优先用 index/frame，其次用真实受保护页。
+# 不能用 /CtcApp/preindex.asp 或 /html/ssmp/common/status.asp：
+# WO-37 已登录时对这两页仍返回 403，会把成功判成失败。
+LOGIN_PROBES = (
+    "/index.asp",
+    "/frame.asp",
+    "/html/ssmp/deviceinfo/cudeviceinfo.asp",
+)
 
 WAITING_MARKERS = ("Waiting...", "top.location.replace('/')")
 
@@ -47,6 +76,54 @@ TELNET_ENDPOINTS = [
 
 def _b64(s):
     return base64.b64encode(s.encode()).decode()
+
+
+_MENU_ITEM_RE = re.compile(
+    r"""name\s*:\s*["']([^"']*)["'][^}]*?url\s*:\s*["']([^"']*)["']""", re.S)
+
+
+def parse_menu(text):
+    """从 frame.asp 的 menuArray 里提取 (name, url)，保持原顺序。"""
+    if not text:
+        return []
+    start = text.find("menuArray")
+    if start < 0:
+        return []
+    open_at = text.find("[", start)
+    if open_at < 0:
+        return []
+
+    depth, in_str, quote, end = 0, False, "", -1
+    i = open_at
+    while i < len(text):
+        ch = text[i]
+        if in_str:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                in_str = False
+        elif ch in "\"'":
+            in_str, quote = True, ch
+        elif ch in "[{":
+            depth += 1
+        elif ch in "]}":
+            depth -= 1
+            if depth == 0 and ch == "]":
+                end = i + 1
+                break
+        i += 1
+    if end < 0:
+        return []
+
+    out, seen = [], set()
+    for name, url in _MENU_ITEM_RE.findall(text[open_at:end]):
+        key = (name, url)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"name": name, "url": url})
+    return out
 
 
 class HuaweiWeb:
@@ -69,9 +146,17 @@ class HuaweiWeb:
         return body
 
     # ── 入口探测 ──
-    def detect_entry(self):
-        """返回 (path, 类型)；类型为 admin / user / unknown。"""
-        for path, markers in ENTRY_PATHS:
+    def detect_entry(self, user=None):
+        """返回 (path, 类型)；类型为 admin / user / unknown。
+
+        入口取决于要登录的账号，而不是页面长什么样：WO-37 的 / 和 /cu.html
+        返回同一张页（29939 字节，两种表单都在），按特征选会永远选错。
+        """
+        order = list(ENTRY_PATHS)
+        if (user or "").strip().lower() in ADMIN_USERS:
+            order.reverse()
+
+        for path, markers in order:
             try:
                 body, st = self.http.get(path)
             except Exception:
@@ -79,25 +164,44 @@ class HuaweiWeb:
             if st != 200:
                 continue
             hit = [m for m in markers if m in (body or "")]
-            if hit:
-                kind = "admin" if path == "/cu.html" else "user"
-                log("DATA", "登录入口 %s（%s，命中 %s）" % (path, kind, hit[0]))
-                self.entry = path
-                return path, kind
+            kind = "admin" if path == "/cu.html" else "user"
+            log("DATA", "登录入口 %s（%s%s）" % (
+                path, kind, "，命中 " + hit[0] if hit else "，按账号类型选择"))
+            self.entry = path
+            return path, kind
         log("WARN", "未能识别登录页类型，默认使用 /")
         self.entry = "/"
         return "/", "unknown"
 
     # ── 登录 ──
     def _token(self):
+        """取 x.X_HW_Token。
+
+        WO-37 返回的是 **40 位十六进制**（形如 4f1e900a…），不是纯数字。
+        旧实现 re.sub(r"\\D","") 会把字母全部删掉，导致 token 永远错误。
+        """
         try:
             body, st = self.http.post("/asp/GetRandCount.asp", b"")
-            token = re.sub(r"\D", "", body or "")
+            token = (body or "").strip().lstrip("\ufeff").strip()
+            token = re.sub(r"\s+", "", token)
             if token:
                 return token
         except Exception as e:
             log("DEBUG", "GetRandCount 失败: %s" % e)
         return ""
+
+    def _set_login_cookies(self, language="chinese"):
+        """登录页 JS 在提交前写入 Cookie 与 MenuJumpIndex，服务端会校验。"""
+        for name, value in (
+            ("Cookie", "body:Language:%s:id=-1" % language),
+            ("MenuJumpIndex", "0"),
+        ):
+            self.http.cj.set_cookie(http.cookiejar.Cookie(
+                version=0, name=name, value=value, port=None, port_specified=False,
+                domain=self.host, domain_specified=False, domain_initial_dot=False,
+                path="/", path_specified=True, secure=False, expires=None,
+                discard=True, comment=None, comment_url=None, rest={}, rfc2109=False,
+            ))
 
     def login(self, user, pw, entry="/cu.html"):
         """返回 ok / denied_entry / bad / unknown。"""
@@ -106,6 +210,7 @@ class HuaweiWeb:
             self.http.get(entry)
         except Exception:
             pass
+        self._set_login_cookies()
         token = self._token()
         data = {
             "UserName": user,
@@ -130,7 +235,7 @@ class HuaweiWeb:
         return "bad"
 
     def _logged_in(self):
-        for probe in ("/CtcApp/preindex.asp", "/html/ssmp/common/status.asp"):
+        for probe in LOGIN_PROBES:
             try:
                 body, st = self.http.get(probe)
             except Exception:
@@ -140,7 +245,11 @@ class HuaweiWeb:
             text = body or ""
             if any(m in text for m in WAITING_MARKERS):
                 continue
-            if "登录" in text and len(text) < 800:
+            # 登录页本身也含 login.cgi 字样，但读不到 frame/index 的内容：
+            # 用长度兜底，避免把 602 字节的 403 页或登录页当成成功。
+            if len(text) < 800 and "登录" in text:
+                continue
+            if "txt_Password" in text or "txt_normalUsername" in text:
                 continue
             return True
         return False
@@ -161,6 +270,47 @@ class HuaweiWeb:
                 continue
         log("WARN", "默认账号未成功；如确认账号，请用 -u/-P 指定")
         return None
+
+    # ── 只读审计 ──
+    def audit(self):
+        """枚举登录后可访问的菜单与页面，不改任何设置。"""
+        info = {
+            "authenticated": self._logged_in(),
+            "entry": self.entry,
+            "menu": [],
+            "pages": [],
+        }
+        try:
+            body, st = self.http.get("/frame.asp")
+        except Exception as e:
+            log("WARN", "读取 frame.asp 失败：%s" % e)
+            return info
+        if st != 200:
+            log("WARN", "frame.asp → %d" % st)
+            return info
+
+        menu = parse_menu(body or "")
+        info["menu"] = menu
+        seen = set()
+        for item in menu:
+            url = (item.get("url") or "").strip().lstrip("/")
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            page = {"name": item.get("name", ""), "url": url,
+                    "status": 0, "size": 0, "controls": 0}
+            try:
+                text, pst = self.http.get("/" + url)
+            except Exception:
+                info["pages"].append(page)
+                continue
+            text = text or ""
+            page["status"] = pst
+            page["size"] = len(text)
+            page["controls"] = len(re.findall(
+                r"""type\s*=\s*["']?(?:button|submit)""", text, re.I))
+            info["pages"].append(page)
+        return info
 
     # ── 开 Telnet ──
     def enable_telnet(self):

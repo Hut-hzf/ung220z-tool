@@ -1,3 +1,4 @@
+import types
 import unittest
 from unittest.mock import patch
 
@@ -34,6 +35,39 @@ class EnableTelnetTimeoutTests(unittest.TestCase):
 
         self.assertTrue(ok)
         self.assertEqual(seen_timeouts, [8])
+
+
+class RunHuaweiTests(unittest.TestCase):
+    def test_try_defaults_without_creds_skips_login(self):
+        from ontkit import huawei
+
+        calls = {"login": 0, "defaults": 0}
+
+        class Fake:
+            def __init__(self, *a, **k):
+                pass
+
+            def fingerprint(self):
+                pass
+
+            def detect_entry(self, user=None):
+                return "/", "user"
+
+            def login(self, *a):
+                calls["login"] += 1
+                return "bad"
+
+            def try_default_accounts(self):
+                calls["defaults"] += 1
+                return None
+
+        args = types.SimpleNamespace(user=None, password=None, try_defaults=True)
+        with patch.object(huawei, "HuaweiWeb", Fake):
+            rc = ung220z.run_huawei("192.0.2.1", args)
+
+        self.assertEqual(rc, 4)
+        self.assertEqual(calls["login"], 0, "空账号不应发登录请求")
+        self.assertEqual(calls["defaults"], 1)
 
 
 if __name__ == "__main__":
