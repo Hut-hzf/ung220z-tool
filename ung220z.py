@@ -308,7 +308,10 @@ class Telnet:
         got = False
         # 一次把内核缓冲区读空：设备高速 cat 大文件时，只读 8192 会让
         # pty 输出队列溢出并静默丢数据（表现就是配置随机缺一段）。
-        while True:
+        # 但读空循环必须有总时长上限，否则设备持续输出时单次调用不返回，
+        # 外层 run()/read_until 的超时就失效了。
+        deadline = time.time() + timeout
+        while time.time() < deadline:
             try:
                 data = self.s.recv(65536)
             except (BlockingIOError, InterruptedError):
