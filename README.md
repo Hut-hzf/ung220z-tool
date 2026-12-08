@@ -61,7 +61,7 @@ python3 ung220z.py
 |---|---|---|
 | `zte` | `telnet.gch` → Telnet → `sidbg` 解密 | 用户名 + 密码 |
 | `fiberhome` | `telnetenable.cgi?key=<MAC>` → `admin/Fh@<MAC后6位>` | MAC |
-| `huawei` | 探测 `/cu.html` 与 `/` → 登录 | 可选，不填走默认口令表 |
+| `huawei` | 探测 `/` 与 `/cu.html` → 按账号类型登录；`--audit` 只读枚举菜单 | 用户名 + 密码（默认不猜口令） |
 | `hsan` | HSAN webcmcc 引擎（DH 会话密钥） | 无 |
 | `unknown` | **不处理** | — |
 
@@ -170,8 +170,9 @@ python3 -m ontkit probe -H 192.168.1.1
 # 中兴系（G7615 / UNG853H / 吉比特等）：走 webFac 工厂模式开 Telnet
 python3 -m ontkit zte -H 192.168.1.1 -p 8080 --mode factory --enable-telnet
 
-# 华为系（HS8145X6 / B866-L1 等）
-python3 -m ontkit huawei -H 192.168.1.1
+# 华为系（HS8145X6 / B866-L1 / WO-37 等）
+# 普通账号走 /，超管走 /cu.html；--audit 只读枚举登录后的菜单，不改设置
+python3 -m ontkit huawei -H 192.168.1.1 -u user -P '贴纸密码' --audit
 ```
 
 按型号直接跑：
@@ -194,7 +195,7 @@ python3 models/ung853h.py  -H 192.168.1.1 -u user -P '贴纸密码' --extract
 ```bash
 python3 -m ontkit probe -H 192.168.1.1          # 识别固件家族
 python3 -m ontkit zte   -H 192.168.1.1 -p 8080  # 中兴系（webFac 工厂模式）
-python3 -m ontkit huawei -H 192.168.1.1         # 华为系（ssmp）
+python3 -m ontkit huawei -H 192.168.1.1 -u user -P '贴纸密码' --audit  # 华为系（ssmp）
 ```
 
 ### `telnet.gch` 成功但 23 端口未监听

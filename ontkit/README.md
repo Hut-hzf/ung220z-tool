@@ -26,8 +26,8 @@ python3 -m ontkit probe -H 192.168.1.1
 # 2) 中兴系：开 Telnet + 提凭据
 python3 -m ontkit zte -H 192.168.1.1 -p 8080 --mode factory --enable-telnet
 
-# 3) 华为系
-python3 -m ontkit huawei -H 192.168.1.1
+# 3) 华为系（普通账号走 /，超管走 /cu.html；--audit 只读枚举菜单）
+python3 -m ontkit huawei -H 192.168.1.1 -u user -P '背面贴纸密码' --audit
 ```
 
 按型号直接跑（入口脚本会自动补默认端口）：
@@ -117,17 +117,24 @@ sidbg 1 DB decry /userconfig/cfg/db_user_cfg.xml
 
 ## 华为（ssmp / CtcApp）流程
 
-依据 issue #18 的实测（联通 WO-27s）：
+依据 issue #18 的实测（联通 WO-27s）与 WO-37 / OptiXstar V175 实测：
 
 ```bash
-python3 -m ontkit huawei -H 192.168.1.1
+python3 -m ontkit huawei -H 192.168.1.1 -u user -P '背面贴纸密码' --audit
 ```
 
-1. 探测入口：`/cu.html`（管理员）vs `/`（用户），看页面文案
+1. 入口按**账号类型**选：普通账号 `/`，超管 `/cu.html`。
+   WO-37 的 `/` 与 `/cu.html` 返回同一张合并登录页，按页面特征猜会永远选错。
 2. `POST /asp/GetRandCount.asp` 取 token
 3. `POST /login.cgi`：`UserName` + `PassWord=base64(明文)` + `x.X_HW_Token`
-4. 用 `/CtcApp/preindex.asp` 是否可读判断成败（不能看 login.cgi 响应）
-5. 联通默认：`CUAdmin / CUAdmin` @ `/cu.html`
+4. 用 `/index.asp`、`/frame.asp` 是否可读判断成败；
+   `/CtcApp/preindex.asp` 与 `/html/ssmp/common/status.asp` 在 WO-37 已登录时仍返回 403，
+   不能用来判定。
+5. 联通默认：`CUAdmin / CUAdmin` @ `/cu.html`。默认口令表只在 `--try-defaults`
+   时尝试（WO-37 失败 3 次即锁定）。
+
+`--audit` 会读取 `frame.asp` 的 `menuArray`，逐页 GET 并报告状态码/控件数，
+不提交任何表单，也不开启 Telnet。
 
 ## 烽火（FiberHome）流程
 

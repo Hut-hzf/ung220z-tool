@@ -635,21 +635,58 @@ def run_huawei(ip, a):
         log("WARN", "缺少 ontkit 目录，无法处理华为设备")
         return 8
     w = huawei.HuaweiWeb(ip)
+
+    # 华为分支原先不提示账号，直接尝试默认口令；现在改为与中兴分支一致：
+    # 先问账号密码，未明确授权时绝不猜默认口令（3 次失败即锁定）。
+    use_defaults = getattr(a, "try_defaults", False)
+    user = (a.user or "").strip()
+    pw = a.password or ""
+    if a.user or a.password or not use_defaults:
+        if not user:
+            try:
+                user = input("② 用户名 [user]: ").strip()
+            except (EOFError, KeyboardInterrupt):
+                user = ""
+            user = user or "user"
+        if not pw:
+            print("③ 密码（输入时不显示）", flush=True)
+            try:
+                if sys.stdin.isatty():
+                    pw = getpass.getpass("   密码: ").rstrip("\r\n")
+                else:
+                    pw = input("   密码: ").rstrip("\r\n")
+            except (EOFError, KeyboardInterrupt):
+                pw = ""
+        if not pw:
+            log("WARN", "未提供密码，退出")
+            return 1
+
     try:
         w.fingerprint()
-        entry, kind = w.detect_entry()
+        entry, kind = w.detect_entry(user)
     except Exception as e:
         log("WARN", "华为设备探测失败：%s" % e)
         return 1
     got = None
-    if a.user and a.password and w.login(a.user, a.password, entry) == "ok":
-        got = (a.user, a.password, entry)
-    if not got:
+    res = None
+    if user and pw:
+        res = w.login(user, pw, entry)
+        if res == "denied_entry":
+            other = "/" if entry == "/cu.html" else "/cu.html"
+            log("INFO", "该账号不允许从 %s 登录，换 %s 再试一次" % (entry, other))
+            res = w.login(user, pw, other)
+            if res == "ok":
+                entry = other
+        if res == "ok":
+            got = (user, pw, entry)
+    if not got and use_defaults:
         got = w.try_default_accounts()
     if got:
         log("DATA", "可用账号 %s / %s（入口 %s）" % got)
+        log("HINT", "只读审计：python3 -m ontkit huawei -H %s -u %s -P '密码' --audit" % (ip, user))
         return 0
     log("WARN", "华为流程未成功；联通定制版请试 http://%s/cu.html" % ip)
+    log("HINT", "默认口令不会自动尝试（设备通常 3 次失败即锁定）；确需尝试请加 --try-defaults")
     return 4
 
 
@@ -682,6 +719,8 @@ def main():
     ap.add_argument("-p", "--password", default=None, help="登录密码（不填则交互输入）")
     ap.add_argument("--no-browser", action="store_true", help="不调用浏览器，直接 HTTP 请求")
     ap.add_argument("--no-release", action="store_true", help="不尝试释放残留 Web 会话")
+    ap.add_argument("--try-defaults", action="store_true",
+                    help="华为系：显式尝试默认口令表（默认关闭，避免 3 次失败锁定）")
     ap.add_argument("--telnet-user", default=TELNET_USER, help="Telnet 用户名，默认 CMCCAdmin")
     ap.add_argument("--telnet-password", default=None, help="Telnet 口令（部分机型与 Web 口令不同）")
     ap.add_argument("--telnet-port", type=int, default=23, help="Telnet 端口，默认 23")
