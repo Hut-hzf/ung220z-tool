@@ -381,7 +381,11 @@ class Telnet:
         # 只按独占一行的 marker 定位真正结尾，并清掉中途插入的回显。
         idx = 0 if self.buf.startswith(tag) else self.buf.find(marker)
         out = self.buf[:idx] if idx >= 0 else self.buf
-        out = out.replace("echo " + tag, "")
+        # pty 回显可能插在 cat 输出的任意字节之间（包括某一行配置的中间），
+        # 必须连同回显自己的行结束符一起剔除；只删 "echo <tag>" 会留下 \r\n，
+        # 把一行配置劈成两行，XML 行被劈断后整张表就解析不出来。
+        for junk in ("echo " + tag + "\r\n", "echo " + tag + "\n", "echo " + tag):
+            out = out.replace(junk, "")
         cmdline = cmd.strip()
         lines = []
         for ln in out.splitlines():
