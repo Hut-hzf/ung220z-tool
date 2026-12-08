@@ -294,6 +294,10 @@ def _parse(buf):
 class Telnet:
     def __init__(self, ip, port=23, timeout=8):
         self.s = socket.create_connection((ip, port), timeout=timeout)
+        try:
+            self.s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+        except OSError:
+            pass
         self.s.setblocking(False)
         self.buf = ""
 
@@ -301,17 +305,27 @@ class Telnet:
         r, _, _ = select.select([self.s], [], [], timeout)
         if not r:
             return False
-        try:
-            data = self.s.recv(8192)
-        except BlockingIOError:
-            return False
-        if not data:
-            return False
-        txt, rep = _parse(data)
-        if rep:
-            self.s.sendall(rep)
-        self.buf += txt
-        return True
+        got = False
+        # 一次把内核缓冲区读空：设备高速 cat 大文件时，只读 8192 会让
+        # pty 输出队列溢出并静默丢数据（表现就是配置随机缺一段）。
+        # 但读空循环必须有总时长上限，否则设备持续输出时单次调用不返回，
+        # 外层 run()/read_until 的超时就失效了。
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                data = self.s.recv(65536)
+            except (BlockingIOError, InterruptedError):
+                break
+            if not data:
+                break
+            txt, rep = _parse(data)
+            if rep:
+                self.s.sendall(rep)
+            self.buf += txt
+            got = True
+            if not select.select([self.s], [], [], 0)[0]:
+                break
+        return got
 
     def read_until(self, token, timeout=10):
         end = time.time() + timeout
@@ -358,14 +372,30 @@ class Telnet:
         self.send(cmd)
         time.sleep(0.35)
         self.send("echo %s" % tag)
-        out = self.read_until(tag, timeout).split(tag)[0]
+        # pty 会回显 "echo __X...__" 这行命令，普通子串匹配会提前命中，
+        # 大文件 cat 只能收到前 0.35 秒的数据。只认独占一行的 tag。
+        marker = "\n" + tag
+        end = time.time() + timeout
+        while time.time() < end:
+            if self.buf.startswith(tag) or marker in self.buf:
+                break
+            self._recv(0.3)
+        # pty 回显的 "echo __X...__" 也含 tag：按第一个 tag 切分会丢掉后半份配置。
+        # 只按独占一行的 marker 定位真正结尾，并清掉中途插入的回显。
+        idx = 0 if self.buf.startswith(tag) else self.buf.find(marker)
+        out = self.buf[:idx] if idx >= 0 else self.buf
+        # pty 回显可能插在 cat 输出的任意字节之间（包括某一行配置的中间），
+        # 必须连同回显自己的行结束符一起剔除；只删 "echo <tag>" 会留下 \r\n，
+        # 把一行配置劈成两行，XML 行被劈断后整张表就解析不出来。
+        for junk in ("echo " + tag + "\r\n", "echo " + tag + "\n", "echo " + tag):
+            out = out.replace(junk, "")
         cmdline = cmd.strip()
         lines = []
         for ln in out.splitlines():
             s = ln.strip()
             if not s or s.startswith("/ #") or s.startswith("# ") or s.startswith("$ "):
                 continue
-            if s == cmdline or (s.startswith("echo ") and tag in s):
+            if s == cmdline or s == "echo" or (s.startswith("echo ") and tag in s):
                 continue
             lines.append(ln.rstrip())
         return "\n".join(lines).strip()
