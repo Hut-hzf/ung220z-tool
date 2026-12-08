@@ -84,7 +84,8 @@ class ZteWeb:
 # ───────────────────── 通过 Telnet 读配置 ─────────────────────
 def decrypt_config(tn):
     tn.run("sidbg 1 DB decry %s" % CFG_ENC)
-    if not tn.run("ls %s" % CFG_DEC).strip():
+    # ls 的报错同样落在 pty 上，非空输出不能代表文件存在
+    if "__OK__" not in tn.run("test -s %s && echo __OK__ || echo __NO__" % CFG_DEC):
         log("WARN", "配置解密失败（%s 不存在）" % CFG_DEC)
         return False
     log("SHELL", "sidbg 1 DB decry → %s" % CFG_DEC)
