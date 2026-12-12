@@ -77,18 +77,39 @@ def cmd_probe(a):
         family = "huawei"
     elif any("fiberhome" in v for v in verdict):
         family = "fiberhome"
+    # 80 口是电信定制门户（LuCI）时，厂商原生界面常在 8080。
+    # 华为 e8-c（如 HN8141N）的 8080 登录页会响应 /asp/GetRandCount.asp。
+    hw_8080 = False
+    if family == "unknown" and "luci" in verdict and 8080 in found:
+        try:
+            h8 = Http("http://%s:8080" % a.host)
+            tok, tst = h8.post("/asp/GetRandCount.asp", b"", raw=True)
+            tok = (tok or b"").strip().lstrip(b"\xef\xbb\xbf")
+            if tst == 200 and re.fullmatch(rb"[0-9A-Fa-f]{8,256}", tok):
+                family = "huawei"
+                hw_8080 = True
+                log("DATA", "8080 命中华为 e8-c 登录接口 /asp/GetRandCount.asp")
+        except Exception:
+            pass
+
     log("INFO", "判定家族：%s" % family)
-    if "luci" in verdict:
+    if "luci" in verdict and family == "unknown":
         log("HINT", "这是电信天翼网关的 LuCI 界面，中兴原生界面通常在 :8080：")
         log("HINT", "  python3 -m ontkit zte -H %s -p 8080 -u useradmin" % a.host)
         return 0
+    if hw_8080:
+        log("HINT", "华为 e8-c 原生界面在 :8080（80 只是电信门户）：")
+        log("HINT", "  python3 models/hn8141n.py -H %s -u useradmin -P '贴纸密码'" % a.host)
     if "zte(mini)" in verdict and family == "unknown":
         log("WARN", "中兴 Mini web server 但没有 .gch 特征，可能是不带 telnet.gch 的定制固件")
     if family == "unknown":
         log("WARN", "未匹配到已知光猫框架：可能是路由器、或非常规定制的固件")
         log("INFO", "可以手工试一遍：python3 -m ontkit zte -H %s -p 8080 --mode factory" % a.host)
     else:
-        log("INFO", "下一步：python3 -m ontkit %s -H %s" % (family, a.host))
+        hint = "python3 -m ontkit %s -H %s" % (family, a.host)
+        if hw_8080:
+            hint += " -p 8080"
+        log("INFO", "下一步：%s" % hint)
     return 0
 
 
