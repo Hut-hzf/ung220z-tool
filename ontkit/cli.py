@@ -202,7 +202,11 @@ def cmd_huawei(a):
         w.enable_telnet()
 
     if a.mode in ("telnet", "both"):
-        t = huawei.telnet_shell(a.host)
+        try:
+            t = huawei.telnet_shell(a.host)
+        except Exception as e:
+            log("WARN", "Telnet 连接失败（%s），23 端口可能未开放" % e)
+            t = None
         if t:
             log("SHELL", "id → %s" % t.run("id"))
             t.close()

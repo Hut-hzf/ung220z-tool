@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """华为系（ssmp / CtcApp）：Web 登录、开启 Telnet、shell 登录。
 
-适用：HS8145X6、B866-L1、HG8321R / WO-27s（联通定制）等。
+适用：HS8145X6、B866-L1、HN8141N（e8-c）、HG8321R / WO-27s（联通定制）等。
 
 ⚠ 状态：实验性，未在真机验证。以下流程依据 issue #18 的实测报告
 （WO-27s / EchoLife HG8321R，V3R016C10S138）整理。
@@ -92,7 +92,12 @@ class HuaweiWeb:
     def _token(self):
         try:
             body, st = self.http.post("/asp/GetRandCount.asp", b"")
-            token = re.sub(r"\D", "", body or "")
+            raw = (body or "").lstrip("\ufeff").strip()
+            # R25 平台返回 64 位十六进制随机串；老平台返回纯数字。
+            # 旧实现 re.sub(r"\D","") 会把 hex 里的字母全吃掉，token 必然错。
+            if raw and re.fullmatch(r"[0-9A-Fa-f]{8,256}", raw):
+                return raw
+            token = re.sub(r"\D", "", raw)
             if token:
                 return token
         except Exception as e:
@@ -113,11 +118,19 @@ class HuaweiWeb:
             "Language": "chinese",
             "x.X_HW_Token": token,
         }
+        # 页面 JS 在提交前会先清掉 cookie 并写入这一条；缺了它 login.cgi 不认登录
+        ck = ("Cookie", "body:Language:chinese:SubmitType=Login:id=-1")
+        self.http.op.addheaders.append(ck)
         try:
-            body, st = self.http.post_form("/login.cgi", data)
+            body, st = self.http.post_form("/login.cgi?&SubmitType=Login", data)
         except Exception as e:
             log("WARN", "login.cgi 异常: %s" % e)
             return "unknown"
+        finally:
+            try:
+                self.http.op.addheaders.remove(ck)
+            except ValueError:
+                pass
 
         if "当前用户不允许登录" in (body or ""):
             log("AUTH", "%s 不允许从 %s 登录（入口不对，不计入失败次数）" % (user, entry))
@@ -130,7 +143,8 @@ class HuaweiWeb:
         return "bad"
 
     def _logged_in(self):
-        for probe in ("/CtcApp/preindex.asp", "/html/ssmp/common/status.asp"):
+        for probe in ("/CtcApp/preindex.asp", "/html/ssmp/common/status.asp",
+                      "/CustomApp/index.asp", "/frame.asp"):
             try:
                 body, st = self.http.get(probe)
             except Exception:

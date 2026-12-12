@@ -14,6 +14,7 @@
 | 九联 UNG953H-S | 九联 | HSAN webcmcc | 80 | `web_gen_dh_key.cgi` 会话密钥 | 有公开脚本（PR #8） |
 | 华为 HS8145X6 | 华为 | 华为 ssmp | 80 | Web 登录 → 开 Telnet | 实验性 |
 | 华为 B866-L1 | 华为 | 华为 ssmp | 80 | 同上 | 实验性 |
+| 华为 HN8141N | 华为 | 华为 ssmp（e8-c） | 8080 | Web 登录（需先写 `Cookie=body:…:id=-1`） | 部分验证：登录成功，开 Telnet 未过 |
 
 > 判断依据：UNG853H 的超级密码社区方法围绕 `lastgood.xml` 展开，`sidbg`/`sendcmd`/`webFac` 是中兴方案的标志性组件；G7615 直接命中 zteOnu 的支持列表；HS8145X6 / B866-L1 为华为 ssmp 体系，登录与 Telnet 机制与中兴完全不同，因此单列一套引擎。
 
@@ -38,6 +39,7 @@ python3 models/h3_2.py     -H 192.168.1.1 -u user -P '背面贴纸密码' --extr
 python3 models/g7615.py    -H 192.168.1.1 --mode factory --enable-telnet
 python3 models/hs8145x6.py -H 192.168.1.1
 python3 models/b866l1.py   -H 192.168.1.1
+python3 models/hn8141n.py  -H 192.168.1.1 -u useradmin -P '贴纸密码'
 ```
 
 ## 中兴系原理
