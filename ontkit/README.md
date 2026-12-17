@@ -10,6 +10,7 @@
 | 吉比特 H3-2 | 吉比特 | ZTE 系 | 80 | `.gch` + `sendcmd` | 推断，待真机验证 |
 | 中兴 ZXHN G7615 | 中兴 | ZTE 系 | 8080 | `webFac` 工厂模式 | 协议已按公开实现移植 |
 | 烽火 HG6042A1 / HG6543C1 | 烽火 | FiberHome | 8080 | `telnetenable.cgi?key=<MAC>` | 有公开案例，未复现 |
+| 烽火 HG6201T | 烽火 | FiberHome | 8080 | USB 配置备份 → FTP 下载 | 真机验证 |
 | 中兴 F7615UV3b / F673AV9a / F650 / G7611V2 / GS3202 | 中兴 | ZTE | 8080 | `webFac` 工厂模式 | 未验证 |
 | 九联 UNG953H-S | 九联 | HSAN webcmcc | 80 | `web_gen_dh_key.cgi` 会话密钥 | 有公开脚本（PR #8） |
 | 华为 HS8145X6 | 华为 | 华为 ssmp | 80 | Web 登录 → 开 Telnet | 实验性 |
@@ -38,6 +39,7 @@ python3 models/h3_2.py     -H 192.168.1.1 -u user -P '背面贴纸密码' --extr
 python3 models/g7615.py    -H 192.168.1.1 --mode factory --enable-telnet
 python3 models/hs8145x6.py -H 192.168.1.1
 python3 models/b866l1.py   -H 192.168.1.1
+python3 models/hg6201t.py  -H 192.168.1.1 -u useradmin -P '普通用户密码'
 ```
 
 ## 中兴系原理
@@ -141,6 +143,7 @@ python3 -m ontkit fiberhome -H 192.168.1.1 -m AA:BB:CC:DD:EE:FF
 2. Telnet：`admin` / `Fh@<MAC 后六位大写>`
 3. `load_cli factory` → `show admin_name` / `show admin_pwd`
 4. 需要 su 时：`root` / `hg2x0`（部分固件）
+
 
 ## 其他机型的公开案例
 

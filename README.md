@@ -179,6 +179,7 @@ python3 -m ontkit huawei -H 192.168.1.1
 ```bash
 python3 models/g7615.py    -H 192.168.1.1 --mode factory
 python3 models/ung853h.py  -H 192.168.1.1 -u user -P '贴纸密码' --extract
+python3 models/hg6201t.py  -H 192.168.1.1 -u useradmin -P '普通用户密码'
 ```
 
 各型号的验证状态见 [ontkit/README.md](ontkit/README.md)：webFac 协议按公开实现移植并已自测，
@@ -346,7 +347,7 @@ python3 models/g7611v2.py -H 192.168.1.1 --mode factory --set-admin 'CMCCAdmin:a
 
 ## 机型兼容性
 
-> **只有 UNG220Z 是作者真机验证的。** 其余型号来自社区公开案例或 issue 日志，
+> **UNG220Z 与 HG6201T 经过真机验证。** 其余型号来自社区公开案例或 issue 日志，
 > 标注 📄 表示「有别人的成功记录，但我没有复现」。
 
 | 型号 | 状态 | 关键方法 | 来源 |
@@ -362,6 +363,7 @@ python3 models/g7611v2.py -H 192.168.1.1 --mode factory --set-admin 'CMCCAdmin:a
 | ZXHN G7611V2 | ⚠️ 未验证 | 中兴 FTTR | `models/g7611v2.py` |
 | GS3202 | ⚠️ 未验证 | 中兴 + 吉比特（移动） | `models/gs3202.py` |
 | 烽火 HG6543C1 | 📄 公开案例 | 烽火，`telnetenable.cgi?key=<MAC>` | `models/hg6543c1.py` |
+| 烽火 HG6201T | ✅ 真机验证 | `imagefileupdate.cgi` U 盘备份 → FTP 下载 → 解 tar/Base64 取超管与 Telnet 口令 | `models/hg6201t.py` |
 | 九联 UNG953H-S | 📄 公开案例 | HSAN webcmcc，DH 会话密钥 | `models/ung953h_s.py` |
 | 创维 DT741-csf | ❌ 未知 | 家族未确认，先 probe | `models/dt741_csf.py` |
 | 联通 SG631V | ❌ 未知 | 无公开资料，先 probe | `models/sg631v.py` |

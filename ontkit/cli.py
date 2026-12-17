@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """命令行入口：probe / zte / huawei。"""
 import argparse
+import getpass
 import os
 import re
 import socket
@@ -171,6 +172,34 @@ def cmd_fiberhome(a):
     return 4
 
 
+# ─────────────────────────── hg6201t ───────────────────────────
+def cmd_hg6201t(a):
+    from . import fiberhome_hg6201t
+
+    password = a.password
+    if not password:
+        if sys.stdin.isatty():
+            password = getpass.getpass("useradmin 密码: ")
+        else:
+            password = input("useradmin 密码: ").rstrip("\r\n")
+    fh = fiberhome_hg6201t.HG6201T(a.host, a.port, timeout=a.timeout,
+                                   ftp_port=a.ftp_port, telnet_port=a.telnet_port)
+    try:
+        creds = fh.run(a.user, password, choice=a.backup_choice,
+                       enable_telnet=a.enable_telnet)
+    except fiberhome_hg6201t.AuthError as e:
+        log("WARN", "%s" % e)
+        return 4
+    except Exception as e:
+        log("WARN", "%s: %s" % (e.__class__.__name__, e))
+        return 1
+    if not creds:
+        return 4
+    log("DATA", "超管账号 %s / %s" % (creds["super_user"], creds["super_pwd"]))
+    log("DATA", "Telnet 账号 %s / %s" % (creds["telnet_user"], creds["telnet_pwd"]))
+    return 0
+
+
 # ─────────────────────────── huawei ───────────────────────────
 def cmd_huawei(a):
     from . import huawei
@@ -287,6 +316,22 @@ def main(argv=None):
     fh.add_argument("-p", "--port", type=int, default=8080)
     fh.add_argument("-m", "--mac", default=None, help="设备 MAC，省略则交互输入")
     fh.set_defaults(func=cmd_fiberhome)
+
+    hg = sub.add_parser("hg6201t", help="烽火 HG6201T：USB 配置备份取超管与 Telnet 口令")
+    hg.add_argument("-H", "--host", required=True)
+    hg.add_argument("-p", "--port", type=int, default=8080)
+    hg.add_argument("-u", "--user", default="useradmin", help="Web 普通账号")
+    hg.add_argument("-P", "--password", default="", help="Web 密码")
+    hg.add_argument("--timeout", type=float, default=15.0)
+    hg.add_argument("--ftp-port", type=int, default=21)
+    hg.add_argument("--telnet-port", type=int, default=23)
+    hg.add_argument("--enable-telnet", action="store_true", help="口令读取后开启 Telnet 并校验")
+    bg = hg.add_mutually_exclusive_group()
+    bg.add_argument("--reuse-backup", dest="backup_choice", action="store_const",
+                    const="download", help="U 盘已有备份时直接下载")
+    bg.add_argument("--refresh-backup", dest="backup_choice", action="store_const",
+                    const="renew", help="U 盘已有备份时删除并重新备份")
+    hg.set_defaults(func=cmd_hg6201t)
 
     h = sub.add_parser("huawei", help="华为系：登录 / 开 Telnet / shell")
     h.add_argument("-H", "--host", required=True)
