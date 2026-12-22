@@ -6,8 +6,9 @@ import os
 import re
 import socket
 import sys
+import time
 
-from .core import Http, Telnet, log
+from .core import Http, Telnet, log, set_log_file
 
 
 def tcp_open(host, port, timeout=2):
@@ -444,8 +445,34 @@ def _local_macs():
 
 
 # ─────────────────────────── main ───────────────────────────
+def _run_with_log(a):
+    """统一管理命令日志文件：所有子命令都经这里挂载/卸载 set_log_file。"""
+    if getattr(a, "no_log", False):
+        return a.func(a)
+    logfile = "%s_%s.log" % (a.cmd.replace("-", "_"), time.strftime("%Y%m%d_%H%M%S"))
+    log_file = None
+    try:
+        try:
+            log_file = open(logfile, "w", encoding="utf-8")
+        except OSError as e:
+            log("WARN", "无法创建日志文件 %s：%s" % (logfile, e))
+        else:
+            set_log_file(log_file)
+            try:
+                os.chmod(logfile, 0o600)
+            except OSError as e:
+                log("WARN", "无法限制日志文件权限：%s" % e)
+            log("INFO", "日志文件 %s" % os.path.abspath(logfile))
+        return a.func(a)
+    finally:
+        set_log_file(None)
+        if log_file:
+            log_file.close()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="ontkit", description="多厂商光猫安全自查工具")
+    ap.add_argument("--no-log", action="store_true", help="不创建日志文件，仅输出到终端")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("probe", help="识别设备固件家族")
@@ -531,7 +558,7 @@ def main(argv=None):
     h.set_defaults(func=cmd_huawei)
 
     a = ap.parse_args(argv)
-    return a.func(a)
+    return _run_with_log(a)
 
 
 if __name__ == "__main__":
