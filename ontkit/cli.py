@@ -97,12 +97,40 @@ def cmd_probe(a):
                 from . import fiberhome_cu
                 hit, model, _sid = fiberhome_cu.probe_ajax(a.host, 80)
                 if hit:
-                    verdict.append("fiberhome-cu")
-                    log("DATA", "  特征：烽火联通 CU 平台（/cgi-bin/ajax，ModelName=%s）"
-                        % (model or "?"))
+                    verdict.append("fiberhome_cu")
+                    log("DATA", "  特征：烽火联通 CU 平台（/cgi-bin/ajax，ModelName=%s）" % (model or "?"))
             except Exception:
                 pass
 
+        if port == 8080:
+            # 烽火 8080 首页未必含 "fiberhome" 字样（HG6540A 实测：首页为无关键词
+            # JS 外壳，不存在路径与 telnetenable.cgi 都返回 nginx 400）。
+            # 强特征：/js/aes.js 含 fhencrypt / g_dev_brmd（烽火前端加密库）。
+            try:
+                aes_body, aes_st = h.get("/js/aes.js")
+            except Exception:
+                aes_body, aes_st = "", 0
+            aes_low = (aes_body or "").lower()
+            if aes_st == 200 and ("fhencrypt" in aes_low or "g_dev_brmd" in aes_low):
+                verdict.append("fiberhome(aes.js)")
+                log("DATA", "  特征：/js/aes.js 含 fhencrypt（烽火前端加密库）")
+            else:
+                # 兜底：主动探测烽火独有端点（GET 不带 key，不改变状态）。
+                # 先探必不存在路径作对照，未知路径非 404 时探测不可靠。
+                try:
+                    _b, bogus_st = h.get("/__fh_probe_no_such_path__")
+                except Exception:
+                    bogus_st = None
+                if bogus_st == 404:
+                    for ep in ("/cgi-bin/telnetenable.cgi", "/fh_tool/api"):
+                        try:
+                            _body, ep_st = h.get(ep)
+                        except Exception:
+                            continue
+                        if ep_st != 404:
+                            verdict.append("fiberhome(endpoint)")
+                            log("DATA", "  特征：烽火端点 %s 存在（→ %d）" % (ep, ep_st))
+                            break
         try:
             wf, wst = h.post("/webFac", "SendSq.gch", raw=False)
             wf = (wf or "").strip()
@@ -119,8 +147,8 @@ def cmd_probe(a):
 
     family = "unknown"
     # 烽火的页面特征比「8080 上有 JSON 服务」这类弱信号可靠，优先判烽火
-    if "fiberhome-cu" in verdict:
-        family = "fiberhome_cu"      # 注意：不能用子串匹配，否则会被算成 fiberhome
+    if "fiberhome_cu" in verdict:
+        family = "fiberhome_cu"  # 注意：不能用子串匹配，否则会被算成 fiberhome
     elif any("fiberhome" in v for v in verdict):
         family = "fiberhome"
     elif any("zte" in v for v in verdict):
@@ -161,9 +189,9 @@ def cmd_probe(a):
         log("HINT", "九联 HSAN webcmcc：")
         log("HINT", "  python3 ung953h1.py -i %s" % a.host)
         return 0
-    if "fiberhome-cu" in verdict:
+    if "fiberhome_cu" in verdict:
         log("HINT", "这是烽火联通 CU 平台（/cgi-bin/ajax 后端），与 telnetenable.cgi 那套不同：")
-        log("HINT", "  python3 -m ontkit fiberhome-cu -H %s -u user -P '贴纸密码'" % a.host)
+        log("HINT", "  python3 -m ontkit fiberhome_cu -H %s -u user -P '贴纸密码'" % a.host)
         return 0
     if "luci" in verdict:
         # 80 是电信门户壳时，8080 可能是华为 e8-c（issue #64）
@@ -261,13 +289,48 @@ def cmd_fiberhome(a):
     except Exception as e:
         log("WARN", "%s: %s" % (e.__class__.__name__, e))
         return 1
-    if pwd:
-        log("INFO", "超管账号：%s  密码：%s" % (name or "telecomadmin", pwd))
+    if not pwd:
+        return 4
+    log("INFO", "超管账号：%s  密码：%s" % (name or "telecomadmin", pwd))
+    return 0
+
+
+# ─────────────────────────── fiberhome_fhtool ───────────────────────────
+def cmd_fiberhome_fhtool(a):
+    """/fh_tool/api 协议：加密 API 开 Telnet 后经工厂 CLI 读超管凭据。"""
+    from . import fiberhome_fhtool
+
+    mac = (a.mac or "").strip()
+    if not mac:
+        mac = input("光猫 MAC（背面标签，如 AA:BB:CC:DD:EE:FF）: ").strip()
+    if not mac:
+        log("WARN", "未提供设备 MAC")
+        return 1
+
+    try:
+        fh = fiberhome_fhtool.FHTool(a.host, a.port, timeout=a.timeout, telnet_port=a.telnet_port)
+        result = fh.run(mac, enable_telnet=a.enable_telnet)
+        if not result.get("ok"):
+            reason = result.get("reason") or "unknown"
+            log("WARN", "未能读取超管凭据（%s）" % reason)
+            if reason in ("enable_telnet_failed", "telnet_port_closed"):
+                return 3
+            if reason in ("telnet_login_failed", "admin_password_not_found"):
+                return 4
+            return 1
+        name = result.get("admin_user") or "telecomadmin"
+        password = result["admin_pwd"]
+        log("DATA", "超管账号   %-10s 密码 %-18s" % (name, password))
         return 0
-    return 4
+    except ValueError as e:
+        log("WARN", "%s" % e)
+        return 1
+    except Exception as e:
+        log("WARN", "%s: %s" % (e.__class__.__name__, e))
+        return 1
 
 
-# ─────────────────────────── fiberhome-cu ───────────────────────────
+# ─────────────────────────── fiberhome_cu ───────────────────────────
 def cmd_fiberhome_cu(a):
     """烽火联通 CU 平台（/cgi-bin/ajax 后端，issue #46）。"""
     from . import fiberhome_cu
@@ -478,6 +541,24 @@ def main(argv=None):
     fh.add_argument("-m", "--mac", default=None, help="设备 MAC，省略则交互输入")
     fh.set_defaults(func=cmd_fiberhome)
 
+    fht = sub.add_parser(
+        "fiberhome_fhtool",
+        help="烽火 /fh_tool/api：加密 API 开 Telnet 后经工厂 CLI 取超密",
+    )
+    fht.add_argument("-H", "--host", required=True)
+    fht.add_argument("-p", "--port", type=int, default=8080)
+    fht.add_argument("-m", "--mac", default=None, help="设备 MAC，省略则交互输入")
+    fht.add_argument("--telnet-port", type=int, default=23)
+    fht.add_argument("--timeout", type=float, default=8.0)
+    fht.add_argument(
+        "--no-enable-telnet",
+        dest="enable_telnet",
+        action="store_false",
+        default=True,
+        help="跳过 /fh_tool/api TelnetEnable（Telnet 已开启时使用）",
+    )
+    fht.set_defaults(func=cmd_fiberhome_fhtool)
+
     hg = sub.add_parser("hg6201t", help="烽火 HG6201T：USB 配置备份取超管与 Telnet 口令")
     hg.add_argument("-H", "--host", required=True)
     hg.add_argument("-p", "--port", type=int, default=8080)
@@ -494,8 +575,9 @@ def main(argv=None):
                     const="renew", help="U 盘已有备份时删除并重新备份")
     hg.set_defaults(func=cmd_hg6201t)
 
-    cu = sub.add_parser("fiberhome-cu",
-                        help="烽火联通 CU 平台（/cgi-bin/ajax 后端）：登录并只读读取超管账号名与 WAN 账号")
+    cu = sub.add_parser(
+        "fiberhome_cu", help="烽火联通 CU 平台（/cgi-bin/ajax 后端）：登录并只读读取超管账号名与 WAN 账号"
+    )
     cu.add_argument("-H", "--host", required=True)
     cu.add_argument("-p", "--port", type=int, default=80)
     cu.add_argument("-u", "--user", default="user", help="Web 普通账号")

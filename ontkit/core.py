@@ -127,20 +127,35 @@ class Telnet:
         self.s = socket.create_connection((host, port), timeout=timeout)
         self.s.setblocking(False)
         self.buf = ""
+        self.closed = False
 
     def _recv(self, wait=0.3):
-        r, _, _ = select.select([self.s], [], [], wait)
+        if self.closed:
+            return False
+        try:
+            r, _, _ = select.select([self.s], [], [], wait)
+        except (OSError, ValueError):
+            self.closed = True
+            return False
         if not r:
             return False
         try:
             data = self.s.recv(8192)
-        except BlockingIOError:
+        except (BlockingIOError, InterruptedError):
+            return False
+        except OSError:
+            self.closed = True
             return False
         if not data:
+            self.closed = True
             return False
         txt, rep = _parse(data)
         if rep:
-            self.s.sendall(rep)
+            try:
+                self.s.sendall(rep)
+            except OSError:
+                self.closed = True
+                return False
         self.buf += txt
         return True
 
@@ -150,17 +165,27 @@ class Telnet:
             for t in tokens:
                 if t in self.buf:
                     return t
+            if self.closed:
+                return None
             self._recv(0.25)
         return None
 
     def read_for(self, seconds=2.0):
         end = time.time() + seconds
         while time.time() < end:
+            if self.closed:
+                break
             self._recv(0.2)
         return self.buf
 
     def send(self, line, crlf=True):
-        self.s.sendall(line.encode() + (b"\r\n" if crlf else b""))
+        if self.closed:
+            raise ConnectionError("Telnet 连接已关闭")
+        try:
+            self.s.sendall(line.encode() + (b"\r\n" if crlf else b""))
+        except OSError:
+            self.closed = True
+            raise
 
     def run(self, cmd, timeout=12):
         self.buf = ""
@@ -176,7 +201,8 @@ class Telnet:
         return "\n".join(lines).strip()
 
     def login(self, user, passwords, timeout=8):
-        self.read_until_any(["login:", "Login:"], timeout)
+        if not self.read_until_any(["login:", "Login:"], timeout):
+            return False
         for pw in passwords:
             self.buf = ""
             self.send(user)
@@ -191,6 +217,7 @@ class Telnet:
         return False
 
     def close(self):
+        self.closed = True
         try:
             self.s.close()
         except Exception:

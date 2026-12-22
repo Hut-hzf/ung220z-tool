@@ -12,6 +12,7 @@
 | 烽火 HG6042A1 / HG6543C1 | 烽火 | FiberHome | 8080 | `telnetenable.cgi?key=<MAC>` | 有公开案例，未复现 |
 | 烽火 HG6145D1 | 烽火（移动定制） | FiberHome | 80 | `telnetenable.cgi?key=<br0 MAC>` | ✅ 真机验证 |
 | 烽火 HG6201T | 烽火 | FiberHome | 8080 | USB 配置备份 → FTP 下载 | 真机验证 |
+| 烽火 HG6540A | 烽火 | FiberHome fhtool | 8080 | `/fh_tool/api TelnetEnable` + 工厂模式 | ✅ 真机验证 |
 | 烽火 HG6142A-C | 烽火（联通） | FiberHome CU | 80 | `/cgi-bin/ajax` + sha256 登录，只读 | 按 issue #46 实现，未复现 |
 | 华为 HN8141N | 华为（e8-c） | Huawei | 8080 | `/asp/GetRandCount.asp` + Cookie 头登录 | 按 issue #64 实现，未复现 |
 | 天邑 TEWA-7100A | 天邑（移动） | TEWA HGS | 80 | `/getObjs` / `/setObjs` + `lastgood.xml`（需浏览器 token） | 按 issue #51 实现，未复现 |
@@ -166,6 +167,18 @@ HG6145D1（移动定制，RP0301）实测差异：
 | Web 登录 | — | `POST /cgi-bin/ajax`（`ajaxmethod=do_login`，密码 base64，带 `sessionid`），**只吃 HTTP/1.0** |
 | 权限账户 | — | Web 超管 `telecomadmin`；普通用户 `user`（口令印在设备标签） |
 
+### HG6540A
+
+实机验证，文章：[博客园 · 烽火光猫 HG6540A](https://www.cnblogs.com/mcw/p/23978688)
+```bash
+# 读取超管账密
+python3 models/hg6540a.py -H 192.168.1.1 -m AA:BB:CC:DD:EE:FF
+# 或直接用 ontkit 子命令
+python3 -m ontkit fiberhome_fhtool -H 192.168.1.1 -m AA:BB:CC:DD:EE:FF
+```
+
+- 家族识别（HG6540A 实测）：80 端口是中国电信 LuCI，8080 首页是无关键词的 JS 外壳，未知路径与 `telnetenable.cgi` 都返回 nginx 400——靠首页关键词或端点状态码都会误判中兴。强特征是 `/js/aes.js` 含 `fhencrypt`/`g_dev_brmd`。
+
 ## 其他机型的公开案例
 
 | 机型 | 关键点 | 来源 |
@@ -175,7 +188,7 @@ HG6145D1（移动定制，RP0301）实测差异：
 
 ```bash
 # 烽火联通 CU 平台（/cgi-bin/ajax 后端，只读）
-python3 -m ontkit fiberhome-cu -H 192.168.1.1 -u user -P '贴纸密码'
+python3 -m ontkit fiberhome_cu -H 192.168.1.1 -u user -P '贴纸密码'
 
 # 华为 e8-c（原生界面在 8080）
 python3 -m ontkit huawei -H 192.168.1.1 -p 8080 -u useradmin -P '贴纸密码'
