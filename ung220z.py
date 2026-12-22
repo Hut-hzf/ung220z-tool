@@ -119,6 +119,41 @@ def http_post(url, data, timeout=8):
         return e.code, _decode(e.read() or b"", (e.headers or {}).get("Content-Type", ""))
 
 
+def _http_status(url, timeout=8):
+    """只取 HTTP 状态码，供端点探测使用；网络错误返回 0。"""
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 Chrome/120"})
+    try:
+        with _OPENER.open(req, timeout=timeout) as r:
+            r.read(1)
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception:
+        return 0
+
+
+def _fh_aes_js_evidence(ip, timeout=8):
+    """烽火 HG6540A 类固件：8080 的 /js/aes.js 含 fhencrypt / g_dev_brmd。"""
+    try:
+        body = http_get("http://%s:8080/js/aes.js" % ip, timeout=timeout)
+    except Exception:
+        return False
+    low = (body or "").lower()
+    return "fhencrypt" in low or "g_dev_brmd" in low
+
+
+def _fh_endpoint_exists(ip, port=8080, timeout=8):
+    """探测烽火独有端点；未知路径必须是 404，避免通用 JSON 服务误判。"""
+    base = "http://%s:%d" % (ip, port)
+    if _http_status(base + "/__fh_probe_no_such_path__", timeout=timeout) != 404:
+        return False
+    for path in ("/cgi-bin/telnetenable.cgi", "/fh_tool/api"):
+        status = _http_status(base + path, timeout=timeout)
+        if status not in (0, 404):
+            return True
+    return False
+
+
 def probe_port(ip, port, timeout=3):
     s = socket.socket()
     s.settimeout(timeout)
@@ -598,14 +633,6 @@ def telnet_any(ip, pairs, port=23, timeout=8):
 
 
 # ─────────────────── 家族识别与分发 ───────────────────
-FAMILY_LABELS = {
-    "zte": "中兴（.gch / webFac）",
-    "fiberhome": "烽火（FiberHome）",
-    "huawei": "华为（ssmp / CtcApp）",
-    "hsan": "九联（HSAN webcmcc）",
-}
-
-
 def detect_family(ip, timeout=8):
     """探测设备固件家族，返回 (family, 说明)。"""
     ports = [p for p in (80, 8080) if probe_port(ip, p, timeout)]
@@ -627,6 +654,17 @@ def detect_family(ip, timeout=8):
         return "zte", "中兴 .gch 框架"
     if "fiberhome" in joined or "telnetenable.cgi" in joined:
         return "fiberhome", "烽火 FiberHome"
+    if 8080 in ports:
+        try:
+            if _fh_aes_js_evidence(ip, timeout):
+                return "fiberhome_fhtool", "烽火 FiberHome（/js/aes.js fhencrypt，HG6540A 类）"
+        except Exception as e:
+            log("DEBUG", "烽火 aes.js 探测异常：%s" % e)
+        try:
+            if _fh_endpoint_exists(ip, 8080, timeout):
+                return "fiberhome", "烽火 FiberHome（/fh_tool/api 或 telnetenable.cgi 端点）"
+        except Exception as e:
+            log("DEBUG", "烽火端点探测异常：%s" % e)
     if "boaform" in joined or "webcmcc" in joined:
         # 仅凭页面字样会误判（如星网锐捷 SG350HXV3，issue #66）；
         # 真正的 HSAN 会在 web_gen_dh_key.cgi 返回 auc_private
@@ -689,10 +727,53 @@ def run_fiberhome(ip, a):
     except Exception as e:
         log("WARN", "烽火流程异常：%s" % e)
         return 1
-    if pwd:
-        log("DATA", "超管账号 %s / %s" % (name or "telecomadmin", pwd))
-        return 0
-    return 4
+    if not pwd:
+        return 4
+    log("DATA", "超管账号 %s / %s" % (name or "telecomadmin", pwd))
+    return 0
+
+
+def run_fiberhome_fhtool(ip, a):
+    """烽火 /fh_tool/api（HG6540A 类）：加密 API 开 Telnet 后经工厂 CLI 取超密。"""
+    try:
+        from ontkit import fiberhome_fhtool
+    except ImportError:
+        log("WARN", "缺少 ontkit 目录，无法处理烽火 /fh_tool/api 设备")
+        return 8
+    mac = (getattr(a, "mac", None) or "").strip()
+    if not mac:
+        try:
+            mac = input("② 光猫 MAC（背面标签，如 AA:BB:CC:DD:EE:FF）: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            log("WARN", "未读取到 MAC，退出")
+            return 1
+    if not mac:
+        log("WARN", "未提供 MAC，退出")
+        return 1
+    log("INFO", "使用烽火 /fh_tool/api 引擎（HG6540A 类）")
+    try:
+        dev = fiberhome_fhtool.FHTool(
+            ip,
+            8080,
+            timeout=getattr(a, "timeout", 8),
+            telnet_port=getattr(a, "telnet_port", 23),
+        )
+        result = dev.run(mac)
+    except Exception as e:
+        log("WARN", "烽火 /fh_tool/api 流程异常：%s" % e)
+        return 1
+    if not result or not result.get("ok") or not result.get("admin_pwd"):
+        reason = (result or {}).get("reason", "")
+        log("WARN", "未能读取超管凭据%s" % ("：%s" % reason if reason else ""))
+        if reason in ("enable_telnet_failed", "telnet_port_closed"):
+            return 3
+        if reason in ("telnet_login_failed", "admin_password_not_found"):
+            return 4
+        return 1
+    name = result.get("admin_user") or result.get("admin_name") or "telecomadmin"
+    pwd = result["admin_pwd"]
+    log("DATA", "超管账号 %s / %s" % (name, pwd))
+    return 0
 
 
 def run_fiberhome_cu(ip, a):
@@ -856,11 +937,7 @@ def run_hsan(ip, a):
         sys.argv = old
 
 
-# ─────────────────────────────── 主流程 ───────────────────────────────
-
-
-def main():
-    global _logfh
+def build_parser():
     ap = argparse.ArgumentParser(description="UNG220Z 凭据提取")
     ap.add_argument("-i", "--ip", default=None, help="光猫地址，默认 192.168.1.1")
     ap.add_argument("-u", "--user", default=None, help="登录用户名，默认 user")
@@ -876,7 +953,21 @@ def main():
     ap.add_argument("--unlock", action="store_true", help="Web 被会话锁占住时，重启 httpd 解锁")
     ap.add_argument("--token", default=None,
                     help="天邑 TEWA / 移动 HGS：浏览器 Cookie 里的 token（登录接口未公开）")
-    a = ap.parse_args()
+    # ── 烽火（FiberHome）专用 ──
+    ap.add_argument("--mac", default=None, help="烽火设备 MAC（不填则交互输入），如 AA:BB:CC:DD:EE:FF")
+    return ap
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    return build_parser().parse_args(argv)
+
+
+# ─────────────────────────────── 主流程 ───────────────────────────────
+
+
+def main(argv: list[str] | None = None):
+    global _logfh
+    a = parse_args(argv)
 
     logfile = "ung220z_%s.log" % time.strftime("%Y%m%d_%H%M%S")
     try:
@@ -913,6 +1004,8 @@ def main():
 
         if fam == "fiberhome":
             return run_fiberhome(ip, a)
+        if fam == "fiberhome_fhtool":
+            return run_fiberhome_fhtool(ip, a)
         if fam == "fiberhome_cu":
             return run_fiberhome_cu(ip, a)
         if fam == "tewa":
