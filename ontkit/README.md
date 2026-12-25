@@ -14,6 +14,7 @@
 | 烽火 HG6201T | 烽火 | FiberHome | 8080 | USB 配置备份 → FTP 下载 | 真机验证 |
 | 烽火 HG6142A-C | 烽火（联通） | FiberHome CU | 80 | `/cgi-bin/ajax` + sha256 登录，只读 | 按 issue #46 实现，未复现 |
 | 华为 HN8141N | 华为（e8-c） | Huawei | 8080 | `/asp/GetRandCount.asp` + Cookie 头登录 | 按 issue #64 实现，未复现 |
+| 华为 EG8141A5 | 华为（海外英文） | Huawei | 80 | Web 登录（页面语言 `english`，`Epadmin/adminEp`） | 真机验证（仅登录） |
 | 天邑 TEWA-7100A | 天邑（移动） | TEWA HGS | 80 | `/getObjs` / `/setObjs` + `lastgood.xml`（需浏览器 token） | 按 issue #51 实现，未复现 |
 | 中兴 F7615UV3b / F673AV9a / F650 / G7611V2 / GS3202 | 中兴 | ZTE | 8080 | `webFac` 工厂模式 | 未验证 |
 | 九联 UNG953H-S | 九联 | HSAN webcmcc | 80 | `web_gen_dh_key.cgi` 会话密钥 | 有公开脚本（PR #8） |
@@ -138,6 +139,10 @@ python3 -m ontkit huawei -H 192.168.1.1 -u user -P '背面贴纸密码' --audit
    不能用来判定。
 5. 联通默认：`CUAdmin / CUAdmin` @ `/cu.html`。默认口令表只在 `--try-defaults`
    时尝试（WO-37 失败 3 次即锁定）。
+6. 海外英文固件（EG8141A5）：`/cu.html` 会跳到 `Waiting...` 再回 `/`，脚本跳过跳转页；
+   登录页 `Var_DefaultLang = 'english'` 会作为 `Language` 提交，英文页面下 `--try-defaults`
+   优先尝试印尼默认 `Epadmin / adminEp`（中文固件顺序不变）。`Eproot / adminEp` 是 SSH/Telnet
+   常见账号，未放入 Web 默认表。
 
 `--audit` 会读取 `frame.asp` 的 `menuArray`，逐页 GET 并报告状态码/控件数，
 不提交任何表单，也不开启 Telnet。

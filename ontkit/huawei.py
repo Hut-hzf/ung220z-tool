@@ -39,6 +39,12 @@ e8-c 平台（HN8141N，V5.25.C00S112，issue #64）实测补充：
   * `/CtcApp/preindex.asp`、`/html/ssmp/common/status.asp` 在 e8-c 上都是 404，
     应看 `/CustomApp/index.asp`、`/frame.asp`。
   * 普通账号 useradmin 能登录，但菜单里没有 Telnet 开关；开 Telnet 需超密。
+
+海外英文固件（EG8141A5，V5R019C20S168，印尼）实测补充：
+  * 登录页带 `Var_DefaultLang = 'english'`，`/cu.html` 会跳 `Waiting...` 回 `/`；
+    提交的 `Language` 必须跟随页面，写死 `chinese` 会被拒。
+  * 印尼 ISP 的 Web 默认超管是 `Epadmin / adminEp`；`Eproot / adminEp` 是 SSH/Telnet 侧账号。
+  * 失败 3 次锁定约 60 秒，默认口令仍只在 `--try-defaults` 时尝试。
 """
 import base64
 import http.cookiejar
@@ -57,6 +63,17 @@ DEFAULT_ACCOUNTS = [
     ("root", "admin", "/"),
 ]
 
+# 海外英文固件（印尼等）的 Web 默认超管；只在英文登录页优先，中文固件不受影响
+OVERSEAS_DEFAULT_ACCOUNTS = [
+    ("Epadmin", "adminEp", "/"),
+]
+
+
+def default_accounts(language="chinese"):
+    if (language or "").lower() != "chinese":
+        return OVERSEAS_DEFAULT_ACCOUNTS + DEFAULT_ACCOUNTS
+    return DEFAULT_ACCOUNTS
+
 # 普通账号优先 /，超管账号优先 /cu.html。WO-37 上两者返回同一张合并登录页，
 # 所以这里按账号类型排序，而不是按页面特征猜。
 ENTRY_PATHS = [
@@ -69,6 +86,7 @@ ADMIN_USERS = ("cuadmin", "telecomadmin", "cmccadmin", "root")
 # 不能用 /CtcApp/preindex.asp 或 /html/ssmp/common/status.asp：
 # WO-37 已登录时对这两页仍返回 403，会把成功判成失败。
 LOGIN_PROBES = (
+    "/",
     "/index.asp",
     "/frame.asp",
     "/html/ssmp/deviceinfo/cudeviceinfo.asp",
@@ -144,6 +162,7 @@ class HuaweiWeb:
         self.http = Http(self.base, timeout)
         self.attempts = 0
         self.entry = None
+        self.language = "chinese"
 
     # ── 指纹 ──
     def fingerprint(self):
@@ -155,6 +174,12 @@ class HuaweiWeb:
         }
         log("PROBE", "GET / → %d，特征 %s" % (st, marks))
         return body
+
+    def _set_language(self, page):
+        # 海外版页面是 Var_DefaultLang = 'english'，写死 chinese 会被拒
+        m = re.search(r"Var_DefaultLang\s*=\s*['\"]([A-Za-z0-9_-]+)['\"]", page or "")
+        if m:
+            self.language = m.group(1)
 
     # ── 入口探测 ──
     def detect_entry(self, user=None):
@@ -174,6 +199,10 @@ class HuaweiWeb:
                 continue
             if st != 200:
                 continue
+            # 海外版没有 /cu.html，会 302 成 Waiting... 跳回 /，不能当入口
+            if "Waiting..." in (body or "") or "top.location.replace" in (body or ""):
+                continue
+            self._set_language(body)
             hit = [m for m in markers if m in (body or "")]
             kind = "admin" if path == "/cu.html" else "user"
             log("DATA", "登录入口 %s（%s%s）" % (
@@ -229,13 +258,15 @@ class HuaweiWeb:
             page, _st = self.http.get(entry)
         except Exception:
             pass
+        # 海外版页面是 Var_DefaultLang = 'english'，写死 chinese 会被拒
+        self._set_language(page)
         # e8-c 的登录页 JS 带 SubmitType=Login；WO-37 不带
-        self._set_login_cookies(submit_login="SubmitType=Login" in (page or ""))
+        self._set_login_cookies(self.language, submit_login="SubmitType=Login" in (page or ""))
         token = self._token()
         data = {
             "UserName": user,
             "PassWord": _b64(pw),
-            "Language": "chinese",
+            "Language": self.language,
             "x.X_HW_Token": token,
         }
         try:
@@ -277,7 +308,7 @@ class HuaweiWeb:
     # ── 批量尝试 ──
     def try_default_accounts(self):
         log("INFO", "尝试默认账号（每账号 1 次，共 %d 次）" % MAX_ATTEMPTS)
-        for user, pw, entry in DEFAULT_ACCOUNTS:
+        for user, pw, entry in default_accounts(self.language):
             if self.attempts >= MAX_ATTEMPTS:
                 break
             self.attempts += 1
