@@ -1,7 +1,13 @@
 import http.cookiejar
 import unittest
 
-from ontkit.huawei import HuaweiWeb, parse_menu
+from ontkit.huawei import (
+    DEFAULT_ACCOUNTS,
+    LOGIN_PROBES,
+    MAX_ATTEMPTS,
+    HuaweiWeb,
+    parse_menu,
+)
 
 
 FRAME = '''var ssidIdx = 0;
@@ -169,3 +175,50 @@ class E8cTests(unittest.TestCase):
         import ontkit.huawei as huawei
         with mock.patch.object(huawei, "Telnet", side_effect=TimeoutError("closed")):
             self.assertIsNone(huawei.telnet_shell("192.0.2.1"))
+
+
+class OverseasTests(unittest.TestCase):
+    """海外英文固件（EG8141A5，印尼）：入口、语言与默认口令。"""
+
+    def test_root_probe_is_first(self):
+        self.assertEqual(LOGIN_PROBES[0], "/")
+
+    def test_detect_entry_skips_waiting_redirect(self):
+        w = make({
+            "/cu.html": "Waiting... top.location.replace('/')",
+            "/": "<input id='txt_normalUsername'>",
+        })
+        self.assertEqual(w.detect_entry("CUAdmin"), ("/", "user"))
+
+    def test_login_uses_page_language(self):
+        w = make({
+            "/": "var Var_DefaultLang = 'english'; <input id='txt_Password'>",
+            "/asp/GetRandCount.asp": "abc123",
+            "/login.cgi": "Waiting...",
+            "/index.asp": "<html>设备信息</html>" * 100,
+        })
+        self.assertEqual(w.login("Epadmin", "adminEp", "/"), "ok")
+        self.assertEqual(w.http.last_form["Language"], "english")
+        vals = [c.value for c in w.http.cj if c.name == "Cookie"]
+        self.assertIn("body:Language:english:id=-1", vals)
+
+    def test_english_page_tries_epadmin_first_and_caps_attempts(self):
+        w = make({
+            "/": "var Var_DefaultLang = 'english'; <input id='txt_Password'>",
+        })
+        w.detect_entry("")
+        calls = []
+        w.login = lambda user, pw, entry: calls.append((user, pw, entry)) or "bad"
+        w.try_default_accounts()
+        self.assertEqual(calls[0], ("Epadmin", "adminEp", "/"))
+        self.assertEqual(len(calls), MAX_ATTEMPTS)
+
+    def test_chinese_page_keeps_original_order(self):
+        w = make({"/": "<input id='txt_normalUsername'>"})
+        w.detect_entry("")
+        calls = []
+        w.login = lambda user, pw, entry: calls.append((user, pw, entry)) or "bad"
+        w.try_default_accounts()
+        self.assertEqual(calls[0], DEFAULT_ACCOUNTS[0])
+        self.assertNotIn(("Epadmin", "adminEp", "/"), calls)
+        self.assertEqual(len(calls), MAX_ATTEMPTS)

@@ -3,7 +3,8 @@
 光猫（ONT）凭据自查工具箱：**UNG220Z 一键提取**，另含多厂商适配包 `ontkit`
 （中兴 / 烽火 / 华为 / 九联），以及固件指纹识别与分家族排障建议。
 
-支持机型与验证状态见 [机型兼容性](#机型兼容性)，其中只有 UNG220Z 经过真机验证。
+支持机型与验证状态见 [机型兼容性](#机型兼容性)，其中只有 UNG220Z 经过完整真机验证，
+华为 EG8141A5 仅验证了 Web 登录。
 
 > ⚠️ 仅用于**你自己的设备**，用于找回自己忘记的管理密码、迁移宽带配置或安全自查。
 > 未经授权对他人设备使用属于违法行为，作者不承担任何责任。
@@ -61,7 +62,7 @@ python3 ung220z.py
 |---|---|---|
 | `zte` | `telnet.gch` → Telnet → `sidbg` 解密 | 用户名 + 密码 |
 | `fiberhome` | `telnetenable.cgi?key=<MAC>` → `admin/Fh@<MAC后6位>` | MAC |
-| `huawei` | 探测 `/` 与 `/cu.html` → 按账号类型登录；`--audit` 只读枚举菜单 | 用户名 + 密码（默认不猜口令） |
+| `huawei` | 探测 `/` 与 `/cu.html` → 按账号类型登录；海外英文固件自动读取页面语言；`--audit` 只读枚举菜单 | 用户名 + 密码（默认不猜口令） |
 | `hsan` | HSAN webcmcc 引擎（DH 会话密钥） | 无 |
 | `unknown` | **不处理** | — |
 
@@ -246,6 +247,14 @@ issue #18 对联通 WO-27s（EchoLife HG8321R，V3R016C10S138）的实测结论�
 **兜底**：若超管口令已被改、设备又未注册，可用普通账号在
 `管理 → 设备管理 → 恢复默认配置` 复位（约 65 秒重启，私有配置丢失、Telnet 关闭）。
 
+## 华为海外英文版（EG8141A5，印尼实测）
+
+- 海外固件登录页带 `Var_DefaultLang = 'english'`，`/cu.html` 会跳到 `Waiting...` 再回 `/`；
+  脚本会跳过跳转页，按页面语言发送 `Language`，入口回退 `/`。
+- 印尼 ISP 常见 Web 默认超管：`Epadmin / adminEp`；`--try-defaults` 在英文页面会优先尝试这一项。
+  SSH/Telnet 侧常见 `Eproot / adminEp`，不属于 Web 默认表。
+- 登录失败 3 次仍会锁定约 60 秒；只对自有设备使用，先确认入口再试。
+
 ## 中兴系固化 Telnet（以 G7611V2 为例）
 
 恩山 G7611V2 实测（广西移动，`V3.0.6P2T1`）的完整命令集，已内置到
@@ -422,12 +431,14 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 
 ## 机型兼容性
 
-> **UNG220Z 与 HG6201T 经过真机验证。** 其余型号来自社区公开案例或 issue 日志，
+> **UNG220Z 与 HG6201T 经过真机验证；华为 EG8141A5 仅验证 Web 登录。**
+> 其余型号来自社区公开案例或 issue 日志，
 > 标注 📄 表示「有别人的成功记录，但我没有复现」。
 
 | 型号 | 状态 | 关键方法 | 来源 |
 |---|---|---|---|
 | UNG220Z | ✅ 真机验证 | `telnet.gch` → 越权读账号 → `sidbg` 解密 | 本项目实测 |
+| 华为 EG8141A5 | ⚠️ 部分（仅登录） | 海外英文固件：读取页面语言、跳过 `Waiting...` 跳转；Web 默认 `Epadmin/adminEp`，未提取配置 | 本项目实测 |
 | HN8141N | ⚠️ 部分（仅登录） | 华为 e8-c，原生界面在 **8080**（80 是电信 LuCI 门户）；普通账号可登录，未找到开 Telnet 入口 | [issue #64](https://github.com/Hut-hzf/ung220z-tool/issues/64) |
 | HG6142A-C | ⚠️ 部分（只读） | 烽火联通 `/cgi-bin/ajax` 后端：`sha256` 登录后可读超管账号名与 WAN 表；未找到超管口令接口 | [issue #46](https://github.com/Hut-hzf/ung220z-tool/issues/46) |
 | UNG300Z | 📄 社区实测 | 九联/四川移动：与 UNG220Z 同流程，`telnet.gch` → Web 读 `DevAuthInfo` | [issue #62](https://github.com/Hut-hzf/ung220z-tool/issues/62) |
