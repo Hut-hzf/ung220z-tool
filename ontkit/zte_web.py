@@ -70,26 +70,20 @@ class ZteWeb:
                 log("INFO", "登录页未给出 UserRandomNum，本地随机生成（%s）" % rnd)
             digest = hashlib.sha256((self.password + rnd).encode()).hexdigest()
             log("INFO", "使用 SHA256 登录（sha256(明文+随机数)，随机数 %s）" % rnd)
-            if "UserPW" in (html or ""):
-                # V3.0.6P2T4（issue #80）：Username/Password/UserNM/UserPW/
-                # UserRandomNum/Frm_Logintoken/Frm_Loginchecktoken
-                data = {
-                    "Username": self.user,
-                    "Password": self.password,
-                    "UserNM": self.user,
-                    "UserPW": digest,
-                    "UserRandomNum": rnd,
-                    "Frm_Logintoken": token,
-                    "Frm_Loginchecktoken": checktok,
-                    "action": "login",
-                }
-            else:
-                data = {
-                    "username": self.user, "logincode": digest, "textpwd": "",
-                    "frashnum": "", "ieversion": "1",
-                    "Frm_Logintoken": token, "Frm_Loginchecktoken": checktok,
-                    "action": "login",
-                }
+            # SHA256 登录页统一用新表单（issue #80 的 V3.0.6P2T4，同时覆盖
+            # issue #71 的 F7615UV3b-G-C —— 两者的 JS 都引用 UserRandomNum）：
+            # Username / Password / UserNM / UserPW / UserRandomNum /
+            # Frm_Logintoken / Frm_Loginchecktoken
+            data = {
+                "Username": self.user,
+                "Password": self.password,
+                "UserNM": self.user,
+                "UserPW": digest,
+                "UserRandomNum": rnd,
+                "Frm_Logintoken": token,
+                "Frm_Loginchecktoken": checktok,
+                "action": "login",
+            }
         else:
             data = {
                 "username": self.user,

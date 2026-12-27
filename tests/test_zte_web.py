@@ -76,7 +76,8 @@ class Sha256LoginTests(unittest.TestCase):
         w.http = FakeHttp()
         w.login()
         expected = hashlib.sha256(("secret" + "12345678").encode()).hexdigest()
-        self.assertEqual(w.http.sent["logincode"], expected)
+        self.assertEqual(w.http.sent["UserPW"], expected)
+        self.assertEqual(w.http.sent["UserNM"], "user")
 
     def test_legacy_login_still_uses_base64(self):
         import base64

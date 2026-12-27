@@ -309,7 +309,7 @@ python3 models/g7611v2.py -H 192.168.1.1 --mode factory --set-admin 'CMCCAdmin:a
 
 | 机型 | Issue | 卡在哪 |
 |---|---|---|
-| ZXHN F7615UV3b-G-C | [#71](https://github.com/Hut-hzf/ung220z-tool/issues/71) | 已实现 SHA256 登录与提示（v1.4）；设备已注册，动态超密导致工厂认证仍 401 |
+| ZXHN F7615UV3b-G-C | [#71](https://github.com/Hut-hzf/ung220z-tool/issues/71) | SHA256 登录已按 #80 的新表单统一实现（v1.7）；设备已注册，动态超密导致工厂认证仍 401 |
 | ZXHN F610EV9 | [#70](https://github.com/Hut-hzf/ung220z-tool/issues/70) | 80/8080 都是天翼 LuCI 跳转壳，无 `.gch`、无 `webFac`，probe 判 `unknown` |
 | 华为 HN8141N | [#64](https://github.com/Hut-hzf/ung220z-tool/issues/64) | 已实现登录与 probe 修正（v1.4）；普通账号无 Telnet 开关 |
 | T65G | [#50](https://github.com/Hut-hzf/ung220z-tool/issues/50) | `telnet.gch` 404；webFac 握手通过但 `FactoryMode.gch` 恒空 |
@@ -330,7 +330,7 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 | Issue | 问题 | 修复 |
 |---|---|---|
 | [#86](https://github.com/Hut-hzf/ung220z-tool/issues/86) | `dist/windows/*.bat` 是 LF 换行，`cmd.exe` 解析 `if ( ... )` 块会出错 | 两个 `.bat` 改为 **CRLF**（UTF-8 无 BOM），并新增 `.gitattributes` 固定 `*.bat text eol=crlf` |
-| [#80](https://github.com/Hut-hzf/ung220z-tool/issues/80) | G7611V2 V3.0.6P2T4 登录页改为 SHA256 表单：`Username / Password / UserNM / UserPW / UserRandomNum / Frm_Logintoken / Frm_Loginchecktoken` | `zte_web` 按页面是否含 `UserPW` 走新字段；`UserRandomNum` 页面没有时本地随机生成 8 位；`Frm_Logintoken`/`Frm_Loginchecktoken` 支持 `<input value=...>` 读取 |
+| [#80](https://github.com/Hut-hzf/ung220z-tool/issues/80) | G7611V2 V3.0.6P2T4 登录页改为 SHA256 表单：`Username / Password / UserNM / UserPW / UserRandomNum / Frm_Logintoken / Frm_Loginchecktoken` | `zte_web` 的 SHA256 分支统一使用新字段（同时覆盖 #71 的 F7615UV3b-G-C）；`UserRandomNum` 页面没有时本地随机生成 8 位；`Frm_Logintoken`/`Frm_Loginchecktoken` 支持 `<input value=...>` 读取 |
 | [#85](https://github.com/Hut-hzf/ung220z-tool/issues/85) | ZXHN F673AV9a V2.2.0P1T13 常规/工厂模式均失败 | 仅更新兼容性表与社区反馈，无代码可依循 |
 
 ⚠️ #80 的 SHA256 表单字段按 issue 描述实现（issue 作者称贴纸账号已登录成功），**未由维护者真机复现**；
