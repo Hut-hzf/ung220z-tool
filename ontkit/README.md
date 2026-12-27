@@ -17,7 +17,7 @@
 | 中国联通智能网关（烽火 Pro 平台） | 烽火（上海联通定制） | FiberHome Pro | 80 | 同上；probe 靠 `/fh_api/tmp/FHNCAPIS` | ✅ 真机验证 |
 | 华为 HN8141N | 华为（e8-c） | Huawei | 8080 | `/asp/GetRandCount.asp` + Cookie 头登录 | 按 issue #64 实现，未复现 |
 | 天邑 TEWA-7100A | 天邑（移动） | TEWA HGS | 80 | `/getObjs` / `/setObjs` + `lastgood.xml`（需浏览器 token） | 按 issue #51 实现，未复现 |
-| 天邑 TEWA-768G / 708E | 天邑（电信 SCTY / Broadcom） | SCTY | 8080 | `entelnet.cgi` + MAC 派生 `su` + `/data/psi`（LZW） | 按恩山实测帖与 C# 工具源码实现，**待真机验证** |
+| 天邑 TEWA-768G / 708E / SCTY 新固件 | 天邑（电信 SCTY / Broadcom） | SCTY | 8080 | `entelnet.cgi`（新固件加 `Verification_code`）+ MAC 派生 5 个 `su` + DBus/`/data/psi` | ✅ 新固件真机验证（2026-12）；旧版 768G/708E 待验证 |
 | 中兴 F7615UV3b / F673AV9a / F650 / G7611V2 / GS3202 | 中兴 | ZTE | 8080 | `webFac` 工厂模式 | 未验证 |
 | 九联 UNG953H-S | 九联 | HSAN webcmcc | 80 | `web_gen_dh_key.cgi` 会话密钥 | 有公开脚本（PR #8） |
 | 华为 HS8145X6 | 华为 | 华为 ssmp | 80 | Web 登录 → 开 Telnet | 实验性 |
@@ -237,6 +237,10 @@ python3 -m ontkit scty -H 192.168.1.1 --export nc --pc-ip 192.168.1.2 --keep-tel
 ```
 
 SCTY 收尾关闭 Telnet 时会重探 Telnet 端口确认真的关掉（不只看 `/distelnet.cgi` 的 HTTP 码）；
-若端口仍开放会打印明确警告。su 候选只收录公开参考实现 5 张表的前 3 张（CT1–CT3），
-命中第 4/5 张表的机型会在 su 阶段失败。`probe_http()` 不再限定 8080，自定义 `--http-port` 也能被探测；
+若端口仍开放会打印明确警告。`su_candidates` 已补齐公开五表算法（CT1–CT5）。新固件
+（2026-12 真机）：`/` 只回 JS 跳转（探测看 `/login.html`）；`entelnet.cgi` 需从 `BaseMac`
+算 su 候选后请求 `?Verification_code=<码>` 才 SUCCESS；`POST /login.cgi` 的 password 为
+UTF-8 Base64；su 后优先试 DBus `com.ctc.igd1.SysCmd.GetTAPasswd` 取超管口令（psi 无
+`X_CT-COM_TeleComAccount` 时），拿不到再走 `/data/psi` LZW 流程。
+`probe_http()` 不再限定 8080，自定义 `--http-port` 也能被探测；
 主脚本 `ung220z.py` 也已接入 `scty` 分发（`detect_family` 可识别）。

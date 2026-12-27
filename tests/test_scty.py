@@ -14,12 +14,15 @@ class TestSuCandidates(unittest.TestCase):
     def test_vector_from_post(self):
         self.assertEqual(
             scty.su_candidates("AA:BB:CC:DD:EE:FF"),
-            ("rDsKyJgd", "qhwntTQw", "aBCxUEZS"))
+            ("rDsKyJgd", "qhwntTQw", "aBCxUEZS", "DXsKyJgs", "kZZhSeSg"))
 
     def test_vector_from_708e(self):
         self.assertEqual(
             scty.su_candidates("24:8b:e0:58:ec:48"),
-            ("cbVSrDME", "RFhJqhfG", "CMSVaBbJ"))
+            ("cbVSrDME", "RFhJqhfG", "CMSVaBbJ", "FbTSDXME", "NEcKkZsA"))
+
+    def test_five_tables_hit_ct1(self):
+        self.assertEqual(scty.su_candidates("8C81721079A8")[0], "jPmvratr")
 
     def test_bad_mac(self):
         self.assertEqual(scty.su_candidates("xx"), ())
@@ -255,6 +258,73 @@ class TestTelnetCloseConfirm(unittest.TestCase):
         with mock.patch.object(scty, "_tcp_open", return_value=True), \
              mock.patch.object(scty.time, "sleep", lambda *a: None):
             self.assertFalse(scty._wait_telnet_closed("192.0.2.1", 23, attempts=2))
+
+
+class FakeWebHttp:
+    def __init__(self, pages=None, posts=None):
+        self.pages = pages or {}
+        self.posts = list(posts or [])
+        self.calls = []
+        self.posted = []
+
+    def get(self, path, raw=False):
+        self.calls.append(path)
+        if path in self.pages:
+            return self.pages[path]
+        return (b"" if raw else ""), 404
+
+    def post_form(self, path, data):
+        self.posted.append(dict(data))
+        return self.posts.pop(0) if self.posts else ("", 404)
+
+
+class TestEnableTelnet(unittest.TestCase):
+    def test_old_firmware_direct_success(self):
+        h = FakeWebHttp({"/entelnet.cgi": (b"<body>status=SUCCESS</body>", 200)})
+        web = scty.SctyWeb("192.0.2.1", http=h)
+        self.assertTrue(web.enable_telnet())
+
+    def test_new_firmware_verification_code(self):
+        mac = "8C81721079A8"
+        cand = scty.su_candidates(mac)[0]
+        h = FakeWebHttp({
+            "/entelnet.cgi": (b"<body>BaseMac=(%s)</body>" % mac.encode(), 200),
+            "/entelnet.cgi?Verification_code=" + cand:
+                (b"<body>status=SUCCESS</body>", 200),
+        })
+        web = scty.SctyWeb("192.0.2.1", http=h)
+        self.assertTrue(web.enable_telnet())
+        self.assertIn("/entelnet.cgi?Verification_code=" + cand, h.calls)
+
+    def test_new_firmware_all_candidates_rejected(self):
+        h = FakeWebHttp({
+            "/entelnet.cgi": (b"<body>BaseMac=(8C81721079A8)</body>", 200),
+        })
+        web = scty.SctyWeb("192.0.2.1", http=h)
+        self.assertFalse(web.enable_telnet())
+
+
+class TestLoginPostBase64(unittest.TestCase):
+    def test_password_is_sent_base64(self):
+        h = FakeWebHttp(posts=[("welcome logout", 200)])
+        web = scty.SctyWeb("192.0.2.1", http=h)
+        self.assertTrue(web.login_post("telecomadmin", "nE7jA%5m"))
+        self.assertEqual(h.posted[0]["password"], "bkU3akElNW0=")
+
+    def test_404_returns_false(self):
+        h = FakeWebHttp(posts=[("", 404), ("", 404)])
+        web = scty.SctyWeb("192.0.2.1", http=h)
+        self.assertFalse(web.login_post("telecomadmin", "wrong"))
+
+
+class TestParseTapasswd(unittest.TestCase):
+    def test_parse_ok(self):
+        self.assertEqual(
+            scty.parse_tapasswd("('nE7jA%5m', uint32 0, '')\n"), "nE7jA%5m")
+
+    def test_parse_error(self):
+        self.assertEqual(scty.parse_tapasswd("('', uint32 1, 'err')"), "")
+        self.assertEqual(scty.parse_tapasswd("garbage"), "")
 
 
 if __name__ == "__main__":

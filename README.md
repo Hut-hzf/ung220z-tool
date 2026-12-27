@@ -191,21 +191,26 @@ python3 -m ontkit scty -H 192.168.1.1 --json
 python3 -m ontkit fiberhome-pro -H 192.168.1.1 -m AA:BB:CC:DD:EE:FF
 ```
 
-天邑 768G 的 `scty` 引擎要点：`GET /entelnet.cgi` 免登录开 Telnet →
-`telnetadmin` 单次登录 → 读 `/sys/class/net/br0/address` 得 MAC → 按 MAC
-派生 3 个 `su` 候选（失败间隔 `--su-wait`，默认 60 秒；3 次错锁 60 秒，与
-Telnet 登录共用计数）→ 读 `/data/psi` → 反向 `nc`（或 `curl` 上传）导出并
-校验大小/MD5 → LZW 解码 → 取 `X_CT-COM_TeleComAccount/Password` → 回 8080
-用 `telecomadmin` 登录并打开 `MU_User_Management.html` 验证（>1000 字节且含
-`telecomadmin`）。**80 端口 LuCI 写死只认 `useradmin`，不要在 80 上验证超管**。
+天邑 SCTY 的 `scty` 引擎要点：`GET :8080/entelnet.cgi` 开 Telnet ——
+老固件直接回 `SUCCESS`；新固件（2026-12 实测天邑 SCTY）先回 `BaseMac=(...)`，
+要用 `su_candidates` 的候选口令请求 `?Verification_code=<码>`，回 `status=SUCCESS` 才算成功；
+`telnetadmin` 单次登录 → 读 `/sys/class/net/br0/address` 得 MAC → 按 MAC 派生
+5 个 `su` 候选（失败间隔 `--su-wait`，默认 60 秒；3 次错锁 60 秒，与 Telnet 登录共用计数）→
+su 成功后先试 DBus `com.ctc.igd1.SysCmd.GetTAPasswd`（部分新固件直接给出 TA 口令），
+经 8080 `telecomadmin` 登录 + `MU_User_Management.html` 验证；拿不到再走
+`/data/psi` → 反向 `nc`（或 `curl` 上传）导出并校验大小/MD5 → LZW 解码 →
+取 `X_CT-COM_TeleComAccount/Password` → 回 8080 验证（>1000 字节且含 `telecomadmin`）。
+新固件 8080 的 `/` 只回 JS 跳转（探测要看 `/login.html`），`POST /login.cgi` 的
+password 字段为 UTF-8 Base64。**80 端口 LuCI 写死只认 `useradmin`，不要在 80 上验证超管**。
 参数：`--http-port 8080`、`--export auto|nc|curl`、`--pc-ip`、`--listen-port 9001`、
 `--su-wait 60`、`--keep-telnet`（默认收尾 `/distelnet.cgi` 关闭）、`--no-verify`、
 `--json`（stdout 仅 JSON）。退出码：`0` 成功 / `2` 8080 不可达 / `3` Telnet 阶段失败 /
 `4` su 或口令验证失败 / `5` psi 导出或解码失败。结果含明文凭据，注意 `0600` 保存。
 
 收尾关闭 Telnet 时会重探 TCP 端口确认真的关掉，不会只看 `/distelnet.cgi` 的 HTTP 码；
-若端口仍开放会打印明确警告。su 候选只收录了公开参考实现 5 张表的前 3 张（CT1–CT3，
-20,000 个随机 MAC 对拍一致）；命中第 4/5 张表的机型会在 su 阶段失败。
+若端口仍开放会打印明确警告。`su_candidates` 已收录公开 2026-01 五表算法的完整
+5 张表（CT1–CT5）；`_su_attempt` 的 root 复核在 busybox 没有 `id` applet 时
+回退读 `/proc/self/status` 的 `Uid:`。
 
 按型号直接跑：
 
@@ -384,6 +389,12 @@ $ python3 -m ontkit fiberhome-pro -H 192.168.1.1 -m F0:AB:F3:4D:C4:A0
 `--enable-telnet` 也验过：`TelnetEnable(1)` → `result=0`（23 真的监听了），
 读完 `TelnetEnable(0)` 复位，事后另用端口探测确认 23 仍是关闭状态。
 
+### 本地二开：天邑 SCTY 新固件适配（2026-12 真机验证）
+
+| 机型 / 问题 | 实现 |
+|---|---|
+| 天邑 SCTY 新固件（电信，ty_httpd 8080，2026-12 真机） | `probe_http` 同时看 `/` 与 `/login.html`（新固件 `/` 只回 JS 跳转）；`enable_telnet` 支持 `BaseMac=(...)` → `?Verification_code=<su 候选>` → `status=SUCCESS`；`login_post` 改 UTF-8 Base64 密码（失败回 404）；`su_candidates` 补全公开五表算法 CT1–CT5；`_su_attempt` 在 busybox 无 `id` applet 时回退读 `/proc/self/status`；`extract` 在 su 后先试 DBus `com.ctc.igd1.SysCmd.GetTAPasswd` 取 TA 口令（本机 psi 里没有 `X_CT-COM_TeleComAccount`），经 8080 `telecomadmin` 登录 + `MU_User_Management.html` 验证；`ung220z.py -i 192.168.1.1` 全流程跑通 |
+
 ### 本地二开：天邑 SCTY 电信博通（TEWA-768G / 708E，待真机验证）
 
 | 机型 / 问题 | 实现 |
@@ -392,8 +403,8 @@ $ python3 -m ontkit fiberhome-pro -H 192.168.1.1 -m F0:AB:F3:4D:C4:A0
 
 平台依据：恩山 TEWA-768G 实测帖（tid=8500508）及作者附带 C# 工具 v1/v3 源码
 （`tewa_superpw_csharp`：v1 走 bind mount + FTP 拉 psi；v3 改直读 + 反向 nc，并修正
-708E 的 8080 登录为 POST、成功判据为 `logout`/`welcome`）。**本实现尚未真机复现**；
-`probe` 的 scty 页面特征（8080 根页含 `login.cgi`/`ty_httpd` 等）也需实机确认。
+708E 的 8080 登录为 POST、成功判据为 `logout`/`welcome`）。**新固件已于 2026-12 真机验证（见上节）；旧版 768G/708E 流程仍待真机复现**；
+`probe` 的 scty 页面特征（8080 根页含 `login.cgi`/`ty_httpd` 等）已按新固件修正。
 
 ### 本地二开：烽火 HG5585F-C（上海联通，Pro 平台，已真机验证）
 
@@ -500,7 +511,7 @@ $ python3 -m ontkit fiberhome-pro -H 192.168.1.1 -m F0:AB:F3:4D:C4:A0
 
 ## 机型兼容性
 
-> **UNG220Z、HG6201T、HG5585F-C 经过真机验证。** 其余型号来自社区公开案例或 issue 日志，
+> **UNG220Z、HG6201T、HG5585F-C、天邑 SCTY（新固件）经过真机验证。** 其余型号来自社区公开案例或 issue 日志，
 > 标注 📄 表示「有别人的成功记录，但我没有复现」。
 
 | 型号 | 状态 | 关键方法 | 来源 |
@@ -512,7 +523,7 @@ $ python3 -m ontkit fiberhome-pro -H 192.168.1.1 -m F0:AB:F3:4D:C4:A0
 | 中国联通智能网关（烽火 Pro 平台） | ✅ 真机验证 | 同 Pro 平台：probe 靠 `/fh_api/tmp/FHNCAPIS?ajaxmethod=get_refresh_sessionid` 判定；`/cgi-bin/ajax`、`/webFac` 均 403，8080 未监听；`-m` 给背签 MAC → `GetAdminAccount` 读出超管口令 `CUAdmin`；`--enable-telnet` 开关 23 并自动恢复 | 本项目实测（上海联通 CH_CU/SH，V03.00.M0000 / WKE2.094.906）/ `models/fh_pro.py` |
 | UNG300Z | 📄 社区实测 | 九联/四川移动：与 UNG220Z 同流程，`telnet.gch` → Web 读 `DevAuthInfo` | [issue #62](https://github.com/Hut-hzf/ung220z-tool/issues/62) |
 | TEWA-7100A | ⚠️ 需浏览器 token | 天邑/移动 HGS：`/getObjs` 读 Telnet 凭据 → 开 Telnet → `grep lastgood.xml` 取 `aucTeleAccount*`；**登录接口未公开** | [issue #51](https://github.com/Hut-hzf/ung220z-tool/issues/51) |
-| TEWA-768G | ⚠️ 待真机验证 | 天邑/电信 SCTY 博通：`entelnet.cgi` → Telnet `telnetadmin` → MAC 派生 `su` → `/data/psi`（反向 nc/curl 导出 + MD5）→ LZW → 取 `X_CT-COM_TeleComAccount/Password` → 8080 超管页验证；`ontkit scty` / `models/tewa768g.py` | 恩山实测帖 + 附带 C# 工具 v1/v3 源码（本分支实现） |
+| TEWA-768G / 天邑 SCTY（新固件） | ✅ 真机验证（2026-12 新固件） | 天邑/电信 SCTY 博通：`entelnet.cgi`（新固件要 `?Verification_code=<su候选>`）→ Telnet `telnetadmin` → MAC 派生 5 个 `su`（CT1–CT5）→ DBus `SysCmd.GetTAPasswd` 或 `/data/psi` 解 LZW → 取超管口令 → 8080 超管页验证；`ontkit scty` / `models/tewa768g.py` | 本项目实测（新固件）+ 公开五表算法 |
 | H5-9 | 📄 社区实测 | 吉比特/中兴，广东移动 V32.AA1.04：主流程直接跑通；8080 无 webFac，别用工厂模式 | [issue #48](https://github.com/Hut-hzf/ung220z-tool/issues/48) |
 | UNG953h1-S | 📄 公开案例 | Telnet 默认 `useradmin/useradmin`；配置解密用 `lastgood.xml` | [cnblogs](https://www.cnblogs.com/Prego/p/22631311) |
 | HG6042A1 | 📄 公开案例 | **烽火**：`/cgi-bin/telnetenable.cgi?telnetenable=1&key=<MAC>`，登录 `admin/Fh@<MAC后6位>`，`load_cli factory` → `show admin_pwd` | [阿凡博客](https://blog.iafan.com/post-6.html) |
