@@ -99,7 +99,8 @@ class DetectFamilyTests(unittest.TestCase):
         with patch.object(ung220z, "probe_port",
                           side_effect=lambda ip, p, t=8: p == 80), \
              patch.object(ung220z, "http_get",
-                          return_value="getpage.gch sha256.min.js"):
+                          return_value="getpage.gch sha256.min.js"), \
+             patch("ontkit.cu_hidden.probe", return_value=False):
             fam, detail = ung220z.detect_family("192.0.2.1")
         self.assertEqual(fam, "zte")
         self.assertIn("SHA256", detail)
@@ -109,6 +110,7 @@ class DetectFamilyTests(unittest.TestCase):
                           side_effect=lambda ip, p, t=8: p == 80), \
              patch.object(ung220z, "http_get",
                           return_value="<html>中国联通智能网关</html>"), \
+             patch("ontkit.cu_hidden.probe", return_value=False), \
              patch("ontkit.tewa.probe_status", return_value=False), \
              patch("ontkit.fiberhome_cu.probe_ajax",
                    return_value=(True, "HG6142A-C", "S1")):
@@ -122,7 +124,20 @@ class TewaFamilyTests(unittest.TestCase):
         with patch.object(ung220z, "probe_port",
                           side_effect=lambda ip, p, t=8: p == 80), \
              patch.object(ung220z, "http_get", return_value="<html>hgs</html>"), \
+             patch("ontkit.cu_hidden.probe", return_value=False), \
              patch("ontkit.tewa.probe_status", return_value=True):
             fam, detail = ung220z.detect_family("192.0.2.1")
         self.assertEqual(fam, "tewa")
         self.assertIn("HGS", detail)
+
+
+class CuHiddenFamilyTests(unittest.TestCase):
+    def test_hidden_cmd_wins_over_zte_marker(self):
+        with patch.object(ung220z, "probe_port",
+                          side_effect=lambda ip, p, t=8: p == 80), \
+             patch.object(ung220z, "http_get",
+                          return_value="<html>getpage.gch Frm_Logintoken</html>"), \
+             patch("ontkit.cu_hidden.probe", return_value=True):
+            fam, detail = ung220z.detect_family("192.0.2.1")
+        self.assertEqual(fam, "cu_hidden")
+        self.assertIn("hidden_cmd", detail)

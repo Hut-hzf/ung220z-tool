@@ -299,6 +299,7 @@ python3 models/g7611v2.py -H 192.168.1.1 --mode factory --set-admin 'CMCCAdmin:a
 
 | 机型 | 报告 | 关键点 |
 |---|---|---|
+| 星网锐捷 SG651H | [#87](https://github.com/Hut-hzf/ung220z-tool/issues/87) | 成都联通：免登录 `hidden_cmd.gch` 命令页可直接 `sidbg` 解密取超密；已实现（v1.6） |
 | 九联 UNG300Z | [#62](https://github.com/Hut-hzf/ung220z-tool/issues/62) | 四川移动，`ung220z.py` 主流程一次跑通；`:80` 是 `.gch`，`:8080` 的 `/webFac` 才是工厂口 |
 | 吉比特/中兴 H5-9 | [#48](https://github.com/Hut-hzf/ung220z-tool/issues/48) | 广东移动 V32.AA1.04，未改代码直接跑通；配置约 498 KB，Telnet 传输截断（PR #45 已修） |
 | TEWA-7100A | [#51](https://github.com/Hut-hzf/ung220z-tool/issues/51) | 已实现（v1.5）：`getObjs/setObjs` 取 Telnet 凭据 → 开 Telnet → 读 `lastgood.xml`；**登录接口未公开，需浏览器 token** |
@@ -322,6 +323,14 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 等也报失败，目前均未适配。
 
 ## 修复记录
+
+### v1.6（2026-12 星网锐捷 SG651H 免登录命令页）
+
+| 机型 / 问题 | 实现 |
+|---|---|
+| 星网锐捷 SG651H（issue #87，成都联通） | 新增 `ontkit/cu_hidden.py` + `ontkit cu` 子命令：探测 `/hidden_cmd.gch?pwd=...`（**免登录**）→ `sidbg 1 DB decry` → `base64 + dd` 每片 3000 字节分片取回整份配置（规避 textarea 约 4000 字符截断）→ 本地解析 `DevAuthInfo / TelnetUser / WANCPPP / WLANPSK` → 删除 `/tmp/debug-decry-cfg`；`probe`/`detect_family` 在 zte 判定之前先探该页；新增 `models/sg651h.py` |
+
+⚠️ 该命令页需要 `pwd` 参数（默认 `aDm8H%MdA`），不算登录；接口字段与分片方式来自 issue #87 的手动验证，**未由维护者真机复现**。
 
 ### v1.5（2026-12 天邑 TEWA / 移动 HGS）
 
@@ -404,6 +413,8 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 
 **问题反馈**
 
+- [@endlingzyb](https://github.com/endlingzyb) —— [issue #87](https://github.com/Hut-hzf/ung220z-tool/issues/87)：
+  完整验证了 SG651H 的免登录 `hidden_cmd.gch` 命令页、4000 字符截断与分片取回方案，促成了 v1.6。
 - [@elaimoe](https://github.com/elaimoe) —— [issue #51](https://github.com/Hut-hzf/ung220z-tool/issues/51)：
   分享了 TEWA-7100A 的 `/getObjs` / `/setObjs` 取 Telnet 凭据并读 `lastgood.xml` 取超管的完整路径，促成了 v1.5 的 TEWA/HGS 支持。
 
@@ -431,6 +442,7 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 | HN8141N | ⚠️ 部分（仅登录） | 华为 e8-c，原生界面在 **8080**（80 是电信 LuCI 门户）；普通账号可登录，未找到开 Telnet 入口 | [issue #64](https://github.com/Hut-hzf/ung220z-tool/issues/64) |
 | HG6142A-C | ⚠️ 部分（只读） | 烽火联通 `/cgi-bin/ajax` 后端：`sha256` 登录后可读超管账号名与 WAN 表；未找到超管口令接口 | [issue #46](https://github.com/Hut-hzf/ung220z-tool/issues/46) |
 | UNG300Z | 📄 社区实测 | 九联/四川移动：与 UNG220Z 同流程，`telnet.gch` → Web 读 `DevAuthInfo` | [issue #62](https://github.com/Hut-hzf/ung220z-tool/issues/62) |
+| SG651H | 📄 社区实测 | 星网锐捷/联通：免登录 `/hidden_cmd.gch?pwd=aDm8H%25MdA` 命令页 → `sidbg 1 DB decry` → 分片取回配置 | [issue #87](https://github.com/Hut-hzf/ung220z-tool/issues/87) |
 | TEWA-7100A | ⚠️ 需浏览器 token | 天邑/移动 HGS：`/getObjs` 读 Telnet 凭据 → 开 Telnet → `grep lastgood.xml` 取 `aucTeleAccount*`；**登录接口未公开** | [issue #51](https://github.com/Hut-hzf/ung220z-tool/issues/51) |
 | H5-9 | 📄 社区实测 | 吉比特/中兴，广东移动 V32.AA1.04：主流程直接跑通；8080 无 webFac，别用工厂模式 | [issue #48](https://github.com/Hut-hzf/ung220z-tool/issues/48) |
 | UNG953h1-S | 📄 公开案例 | Telnet 默认 `useradmin/useradmin`；配置解密用 `lastgood.xml` | [cnblogs](https://www.cnblogs.com/Prego/p/22631311) |
