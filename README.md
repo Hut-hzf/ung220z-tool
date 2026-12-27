@@ -313,7 +313,8 @@ python3 models/g7611v2.py -H 192.168.1.1 --mode factory --set-admin 'CMCCAdmin:a
 | ZXHN F610EV9 | [#70](https://github.com/Hut-hzf/ung220z-tool/issues/70) | 80/8080 都是天翼 LuCI 跳转壳，无 `.gch`、无 `webFac`，probe 判 `unknown` |
 | 华为 HN8141N | [#64](https://github.com/Hut-hzf/ung220z-tool/issues/64) | 已实现登录与 probe 修正（v1.4）；普通账号无 Telnet 开关 |
 | T65G | [#50](https://github.com/Hut-hzf/ung220z-tool/issues/50) | `telnet.gch` 404；webFac 握手通过但 `FactoryMode.gch` 恒空 |
-| ZXHN G7611V2 | [#56](https://github.com/Hut-hzf/ung220z-tool/issues/56) | V3.0.6P2T2：已知超密，走工厂模式固化 Telnet 仍失败 |
+| ZXHN G7611V2 | [#56](https://github.com/Hut-hzf/ung220z-tool/issues/56) / [#80](https://github.com/Hut-hzf/ung220z-tool/issues/80) | V3.0.6P2T2/T4：工厂模式失败；P2T4 webFac 全空响应、telnet.gch 移除；SHA256 登录已按 #80 实现（v1.7） |
+| ZXHN F673AV9a | [#85](https://github.com/Hut-hzf/ung220z-tool/issues/85) | V2.2.0P1T13：常规模式与工厂模式均未开启 Telnet（工厂握手后无凭据） |
 | HN8346X6.C1 | [#76](https://github.com/Hut-hzf/ung220z-tool/issues/76) | 华为设备，probe 未命中 ssmp 特征 |
 | 烽火 HG6142A-C | [#46](https://github.com/Hut-hzf/ung220z-tool/issues/46) | 已实现只读 CU 后端（v1.4）；超管口令接口仍未找到 |
 
@@ -323,6 +324,17 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 等也报失败，目前均未适配。
 
 ## 修复记录
+
+### v1.7（2026-12 Windows 批处理换行 / 新固件 SHA256 表单）
+
+| Issue | 问题 | 修复 |
+|---|---|---|
+| [#86](https://github.com/Hut-hzf/ung220z-tool/issues/86) | `dist/windows/*.bat` 是 LF 换行，`cmd.exe` 解析 `if ( ... )` 块会出错 | 两个 `.bat` 改为 **CRLF**（UTF-8 无 BOM），并新增 `.gitattributes` 固定 `*.bat text eol=crlf` |
+| [#80](https://github.com/Hut-hzf/ung220z-tool/issues/80) | G7611V2 V3.0.6P2T4 登录页改为 SHA256 表单：`Username / Password / UserNM / UserPW / UserRandomNum / Frm_Logintoken / Frm_Loginchecktoken` | `zte_web` 按页面是否含 `UserPW` 走新字段；`UserRandomNum` 页面没有时本地随机生成 8 位；`Frm_Logintoken`/`Frm_Loginchecktoken` 支持 `<input value=...>` 读取 |
+| [#85](https://github.com/Hut-hzf/ung220z-tool/issues/85) | ZXHN F673AV9a V2.2.0P1T13 常规/工厂模式均失败 | 仅更新兼容性表与社区反馈，无代码可依循 |
+
+⚠️ #80 的 SHA256 表单字段按 issue 描述实现（issue 作者称贴纸账号已登录成功），**未由维护者真机复现**；
+`webFac` 全空响应与 `telnet.gch` 移除本身仍是固件侧限制。
 
 ### v1.6（2026-12 星网锐捷 SG651H 免登录命令页）
 
@@ -413,6 +425,13 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 
 **问题反馈**
 
+- [@xiayejin](https://github.com/xiayejin) —— [issue #86](https://github.com/Hut-hzf/ung220z-tool/issues/86)：
+  发现 Windows 批处理是 LF 换行导致 `run.bat` 出错。
+- [@Caseyll](https://github.com/Caseyll) —— [issue #85](https://github.com/Hut-hzf/ung220z-tool/issues/85)：
+  提供 ZXHN F673AV9a 的常规/工厂模式实测记录。
+- [@ttnn73773-ce](https://github.com/ttnn73773-ce) —— [issue #80](https://github.com/Hut-hzf/ung220z-tool/issues/80)：
+  完整抓出 G7611V2 V3.0.6P2T4 的 webFac 空响应、`telnet.gch` 移除与 SHA256 登录表单字段。
+
 - [@endlingzyb](https://github.com/endlingzyb) —— [issue #87](https://github.com/Hut-hzf/ung220z-tool/issues/87)：
   完整验证了 SG651H 的免登录 `hidden_cmd.gch` 命令页、4000 字符截断与分片取回方案，促成了 v1.6。
 - [@elaimoe](https://github.com/elaimoe) —— [issue #51](https://github.com/Hut-hzf/ung220z-tool/issues/51)：
@@ -450,9 +469,9 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 | GM232 | 📄 公开案例 | `telnet.gch` **必须把 `%` 编码成 `%25`**；Telnet 口令在 `config.bin` 备份里（RouterPassView 搜 `TS_UPwd`） | [萝卜头论坛](https://bbs.luobotou.org/forum.php?mod=viewthread&tid=49623) |
 | UNP720Z | ⚠️ 未验证 | 仅知 `telnet.gch` 成功但 Telnet 账号不同 | issue 反馈 |
 | ZXHN F7615UV3b | ⚠️ 未验证 | 中兴，联通定制 | `models/f7615uv3b.py` |
-| ZXHN F673AV9a | ⚠️ 未验证 | 中兴，移动定制 | `models/f673av9a.py` |
+| ZXHN F673AV9a | ❌ 未成功（V2.2.0P1T13） | 中兴，移动定制；常规与工厂模式均失败 | [issue #85](https://github.com/Hut-hzf/ung220z-tool/issues/85) |
 | ZXHN F650 | ⚠️ 未验证 | 中兴，天翼网关（80 LuCI / 8080 原生） | `models/f650.py` |
-| ZXHN G7611V2 | ⚠️ 未验证 | 中兴 FTTR | `models/g7611v2.py` |
+| ZXHN G7611V2 | ⚠️ 版本相关 | 中兴 FTTR；P2T1 可用，P2T2（#56）/ P2T4（#80）失败；P2T4 登录改 SHA256 已适配 | [issue #80](https://github.com/Hut-hzf/ung220z-tool/issues/80) |
 | GS3202 | ⚠️ 未验证 | 中兴 + 吉比特（移动） | `models/gs3202.py` |
 | 烽火 HG6543C1 | 📄 公开案例 | 烽火，`telnetenable.cgi?key=<MAC>` | `models/hg6543c1.py` |
 | 烽火 HG6145D1 | ✅ 真机验证 | 烽火，`telnetenable.cgi`（**80 端口**，key 用 **br0 = 标签 MAC +1**）→ `admin/Fh@<后6位>` → `show admin_pwd` | `models/hg6145d1.py` |

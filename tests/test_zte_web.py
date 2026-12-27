@@ -96,3 +96,48 @@ class Sha256LoginTests(unittest.TestCase):
         w.http = FakeHttp()
         w.login()
         self.assertEqual(w.http.sent["logincode"], base64.b64encode(b"secret").decode())
+
+
+class Sha256NewFormTests(unittest.TestCase):
+    """issue #80：V3.0.6P2T4 的 SHA256 表单（UserPW/UserNM/UserRandomNum）。"""
+
+    PAGE = ('<script src="/js/sha256.min.js"></script>'
+            '<script>function passwordSHA256(){ getObj("UserPW").value = sha256(x); }'
+            '</script>'
+            '<input id="Frm_Logintoken" value="0">'
+            '<input id="Frm_Loginchecktoken" value="tok123">')
+
+    def test_new_form_fields(self):
+        import hashlib
+        from unittest import mock
+
+        page = self.PAGE
+
+        class FakeHttp:
+            def __init__(self):
+                self.sent = None
+
+            def get(self, path, raw=False):
+                return page, 200
+
+            def post_form(self, path, data):
+                self.sent = data
+                return "ok", 200
+
+        w = zte_web.ZteWeb("192.0.2.1", user="user", password="secret")
+        w.http = FakeHttp()
+        with mock.patch("ontkit.zte_web.random.randint", return_value=12345678):
+            w.login()
+        expected = hashlib.sha256(b"secret12345678").hexdigest()
+        self.assertEqual(w.http.sent["UserPW"], expected)
+        self.assertEqual(w.http.sent["UserNM"], "user")
+        self.assertEqual(w.http.sent["Username"], "user")
+        self.assertEqual(w.http.sent["UserRandomNum"], "12345678")
+        self.assertEqual(w.http.sent["Frm_Logintoken"], "0")
+        self.assertEqual(w.http.sent["Frm_Loginchecktoken"], "tok123")
+
+    def test_token_from_input_value(self):
+        self.assertEqual(zte_web.ZteWeb._token('<input id="Frm_Logintoken" value="0">'), "0")
+
+    def test_token_fallback(self):
+        self.assertEqual(zte_web.ZteWeb._token("<html></html>"), "7")
