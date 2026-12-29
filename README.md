@@ -163,9 +163,8 @@ python3 ung220z.py -i 192.168.1.1 -u user -p '你的密码' --no-browser
 - 标准库即可，无需 pip 安装
 - 设备已开启 Telnet（脚本会自动通过 `telnet.gch` 尝试开启）
 
-> `ontkit fiberhome-pro`（烽火 Pro 平台）以前要 `cryptography` 才能做 AES，
-> 缺包时 `probe` 会把这类设备误判成「未匹配到已知框架」。现在改成
-> `ontkit/aes.py` 里的纯标准库 AES-128-CBC，装了 `cryptography` 也只是快一点。
+> 烽火 Pro 平台可选装 `cryptography` 加速 AES 运算。未安装时，程序自动使用
+> `ontkit/aes.py` 中仅依赖 Python 标准库的实现。
 
 ## 原理说明
 
@@ -378,14 +377,16 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 
 ## 修复记录
 
-### v1.8（2026-12 天邑 SCTY 电信博通 + 烽火 Pro 平台）
+### 未发布（天邑 SCTY 电信博通 + 烽火 Pro 平台）
+
+**Python 接口兼容性**　`detect_family()` 的返回值从两项增加到三项。按两项解包的外部脚本会抛出 `ValueError`。
 
 | 机型 / 问题 | 实现 |
 |---|---|
 | 天邑 SCTY 电信博通（TEWA-768G / 708E 等，ty_httpd 8080 + `/data/psi`） | 新增 `ontkit/scty.py` + `ontkit scty` + `models/tewa768g.py`：`GET /entelnet.cgi` 开 Telnet → 单次 `telnetadmin/telnetadmin` 登录 → 读 `/sys/class/net/br0/address`（回退 `eth0`）→ MAC 派生 `su` 候选（失败间隔 `--su-wait` 默认 60s，不做多口令轮试）→ `/data/psi` 反向上传（PC 监听 9001 + 设备 `nc <pc> 9001 < /data/psi`；或设备 `curl --data-binary`，自动回退）→ `wc -c` + `md5sum` 校验 → LZW（offset 60、MSB-first、9→16bit、early change）→ XML 实体还原 → `X_CT-COM_TeleComAccount/Password` → 8080 登录验证（GET 768G / POST 708E 自动适配，超管独占页 `MU_User_Management.html` >1000B 且含 `telecomadmin`）。默认收尾 `/distelnet.cgi` 关闭 Telnet（重探端口确认）。`probe` / `detect_family` 识别 `scty`；`--json` 输出机器可读结果（日志走 stderr）；新增 `tests/test_scty.py` |
 | 天邑 SCTY 新固件（2026-12 真机） | `probe_http` 同时看 `/` 与 `/login.html`（新固件 `/` 只回 JS 跳转）；`enable_telnet` 支持 `BaseMac=(...)` → `?Verification_code=<su 候选>` → `status=SUCCESS`；`login_post` 用 UTF-8 Base64 密码（失败回 404）；`su_candidates` 补全公开五表算法 CT1–CT5；`_su_attempt` 在 busybox 无 `id` applet 时回退读 `/proc/self/status`；`extract` 在 su 后先试 DBus `com.ctc.igd1.SysCmd.GetTAPasswd` 取 TA 口令（psi 没有 `X_CT-COM_TeleComAccount` 时），再回退 `/data/psi` 流程 |
 | 烽火 Pro 平台（HG5585F-C / 中国联通智能网关，2026-12 真机） | 新增 `ontkit/fiberhome_pro.py` + `ontkit fiberhome-pro` + `models/hg5585f_c.py`：`GET /fh_api/tmp/FHNCAPIS?ajaxmethod=get_refresh_sessionid` 免认证探测（probe / detect_family）；`POST /fh_tool/api` 用 MAC 派生 key/iv（`sha256(MAC)` 摘要按 `2i+2` / `3i+3` 抽 16 个 ASCII 字符）做 AES-128-CBC；`GetDevInfo` / `GetAdminAccount` / `GetTelnetInfo` 只读，`--enable-telnet` 才调 `TelnetEnable`（原本已开的端口不动，默认只把本次开启的关回）；RPC 失败按 `http_<码>` / `timeout` / `decrypt_failed` / `rpc_result_nonzero` 等分别报告。实测：80 端口可用、8080 未监听，`GetAdminAccount` 返回 `adminname` / `adminpwd`；`/cgi-bin/ajax` 与 `web_get_brmad` 均 403，MAC 需 `-m` 提供。新增 `tests/test_fiberhome_pro.py` |
-| 烽火 Pro 免 `cryptography` 硬依赖 | 新增 `ontkit/aes.py`：纯标准库 AES-128-CBC + PKCS7（向量取自 FIPS-197 附录 C）；装了 `cryptography` 就用它，没有就退回纯 Python，两条路输出逐字节一致（`tests/test_aes.py`）；探测阶段缺依赖时明确提示而不是误判 unknown |
+| 烽火 Pro 的可选依赖 | `cryptography` 改为可选依赖。新增的 `ontkit/aes.py` 使用标准库实现 AES-128-CBC 和 PKCS7 填充。`tests/test_aes.py` 包含两种实现的一致性测试。 |
 | 烽火 Pro 的 MAC 获取 | `discover_mac()` 从本机邻居表（`ip neigh` / `arp -n` / Windows `arp -a`）读设备 MAC，同网段时不用翻背签；`mac_candidates()` 再补 ±1 候选（标签 MAC 与 br0 常差 1），换对会在日志里说明实际用了哪个 |
 | `detect_family` 返回命中端口 | `detect_family()` 改为返回 `(family, 说明, 命中端口)`；`main()` 用命中端口分发（8080 命中的 `fiberhome_pro` 不再打到 80）；`ontkit probe` 的提示命令附 `-p` / `--http-port`；`scty` 也接入主脚本识别与分发 |
 
