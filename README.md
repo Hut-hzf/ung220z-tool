@@ -366,53 +366,18 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 
 ## 修复记录
 
-### 本地二开：烽火 Pro 平台免依赖化 + MAC 自动发现（联通定制智能网关，真机验证）
+### v1.8（2026-12 天邑 SCTY 电信博通 + 烽火 Pro 平台）
 
 | 机型 / 问题 | 实现 |
 |---|---|
-| 中国联通智能网关（烽火 Pro 平台，联通定制） | `probe` 与 `detect_family` 实测：首页 `title=中国联通智能网关`，`GET /fh_api/tmp/FHNCAPIS?ajaxmethod=get_refresh_sessionid` 免认证返回 `{"sessionid": "..."}`，据此判定 `fiberhome_pro`；`/cgi-bin/ajax`、`/webFac` 均 403（**不是** `/cgi-bin/ajax` 后端），8080 未监听，`/fh_api/long/FHNCAPIS` 恒回 204 |
-| `ontkit fiberhome-pro` 缺 `cryptography` 时被误判成 unknown | 新增 `ontkit/aes.py`：纯标准库 AES-128-CBC + PKCS7（向量取自 FIPS-197 附录 C）；`fiberhome_pro` 有 `cryptography` 就用它、没有就退回纯 Python，两条路输出逐字节一致（`tests/test_aes.py`）。探测阶段的 `except Exception: pass` 也改成分别提示「缺少依赖」与 DEBUG 日志，不再把缺包伪装成「设备不支持」 |
-| 烽火 Pro 平台每次都要手抄背签 MAC | 新增 `discover_mac()`：从本机邻居表（`ip neigh` / `arp -n` / Windows `arp -a`、`ipconfig /arp`）读设备 MAC，设备同网段时不用再翻背签；`mac_candidates()` 再补 ±1 两个候选——标签 MAC 与 br0 常差 1，给错一个就解不开密钥（换对会在日志里说明实际用了哪个） |
+| 天邑 SCTY 电信博通（TEWA-768G / 708E 等，ty_httpd 8080 + `/data/psi`） | 新增 `ontkit/scty.py` + `ontkit scty` + `models/tewa768g.py`：`GET /entelnet.cgi` 开 Telnet → 单次 `telnetadmin/telnetadmin` 登录 → 读 `/sys/class/net/br0/address`（回退 `eth0`）→ MAC 派生 `su` 候选（失败间隔 `--su-wait` 默认 60s，不做多口令轮试）→ `/data/psi` 反向上传（PC 监听 9001 + 设备 `nc <pc> 9001 < /data/psi`；或设备 `curl --data-binary`，自动回退）→ `wc -c` + `md5sum` 校验 → LZW（offset 60、MSB-first、9→16bit、early change）→ XML 实体还原 → `X_CT-COM_TeleComAccount/Password` → 8080 登录验证（GET 768G / POST 708E 自动适配，超管独占页 `MU_User_Management.html` >1000B 且含 `telecomadmin`）。默认收尾 `/distelnet.cgi` 关闭 Telnet（重探端口确认）。`probe` / `detect_family` 识别 `scty`；`--json` 输出机器可读结果（日志走 stderr）；新增 `tests/test_scty.py` |
+| 天邑 SCTY 新固件（2026-12 真机） | `probe_http` 同时看 `/` 与 `/login.html`（新固件 `/` 只回 JS 跳转）；`enable_telnet` 支持 `BaseMac=(...)` → `?Verification_code=<su 候选>` → `status=SUCCESS`；`login_post` 用 UTF-8 Base64 密码（失败回 404）；`su_candidates` 补全公开五表算法 CT1–CT5；`_su_attempt` 在 busybox 无 `id` applet 时回退读 `/proc/self/status`；`extract` 在 su 后先试 DBus `com.ctc.igd1.SysCmd.GetTAPasswd` 取 TA 口令（psi 没有 `X_CT-COM_TeleComAccount` 时），再回退 `/data/psi` 流程 |
+| 烽火 Pro 平台（HG5585F-C / 中国联通智能网关，2026-12 真机） | 新增 `ontkit/fiberhome_pro.py` + `ontkit fiberhome-pro` + `models/hg5585f_c.py`：`GET /fh_api/tmp/FHNCAPIS?ajaxmethod=get_refresh_sessionid` 免认证探测（probe / detect_family）；`POST /fh_tool/api` 用 MAC 派生 key/iv（`sha256(MAC)` 摘要按 `2i+2` / `3i+3` 抽 16 个 ASCII 字符）做 AES-128-CBC；`GetDevInfo` / `GetAdminAccount` / `GetTelnetInfo` 只读，`--enable-telnet` 才调 `TelnetEnable`（原本已开的端口不动，默认只把本次开启的关回）；RPC 失败按 `http_<码>` / `timeout` / `decrypt_failed` / `rpc_result_nonzero` 等分别报告。实测：80 端口可用、8080 未监听，`GetAdminAccount` 返回 `adminname` / `adminpwd`；`/cgi-bin/ajax` 与 `web_get_brmad` 均 403，MAC 需 `-m` 提供。新增 `tests/test_fiberhome_pro.py` |
+| 烽火 Pro 免 `cryptography` 硬依赖 | 新增 `ontkit/aes.py`：纯标准库 AES-128-CBC + PKCS7（向量取自 FIPS-197 附录 C）；装了 `cryptography` 就用它，没有就退回纯 Python，两条路输出逐字节一致（`tests/test_aes.py`）；探测阶段缺依赖时明确提示而不是误判 unknown |
+| 烽火 Pro 的 MAC 获取 | `discover_mac()` 从本机邻居表（`ip neigh` / `arp -n` / Windows `arp -a`）读设备 MAC，同网段时不用翻背签；`mac_candidates()` 再补 ±1 候选（标签 MAC 与 br0 常差 1），换对会在日志里说明实际用了哪个 |
+| `detect_family` 返回命中端口 | `detect_family()` 改为返回 `(family, 说明, 命中端口)`；`main()` 用命中端口分发（8080 命中的 `fiberhome_pro` 不再打到 80）；`ontkit probe` 的提示命令附 `-p` / `--http-port`；`scty` 也接入主脚本识别与分发 |
 
-实测设备：PC 在 `192.168.31.x` → OpenWrt `192.168.31.1` → `192.168.10.1` → 光猫 `192.168.1.1`，
-光猫不在本机网段，邻居表里读不到 MAC，仍需背签或 `-m` 指定。
-
-真机结果（上海联通定制智能网关，`CH_CU/Shanghai`，固件 `V03.00.M0000`、
-硬件 `WKE2.094.906`、SN `01FFFFFFFF010FFF25F0ABF34DC4A054`）：
-
-```
-$ python3 -m ontkit fiberhome-pro -H 192.168.1.1 -m F0:AB:F3:4D:C4:A0
-[21:50:54] DATA   设备 ?  V03.00.M0000  HW WKE2.094.906  SN 01FFFFFFFF010FFF25F0ABF34DC4A054  CH_CU/Shanghai
-[21:50:54] DATA   GetTelnetInfo  info4=PRiXkKRcR@$yiQD!
-[21:50:54] DATA   超管账号：CUAdmin  密码：CUAdmin62487337
-```
-
-背签 MAC 一次命中（SN 里就带着同一段 `F0ABF34DC4A0`），±1 回退没有触发；
-`--enable-telnet` 也验过：`TelnetEnable(1)` → `result=0`（23 真的监听了），
-读完 `TelnetEnable(0)` 复位，事后另用端口探测确认 23 仍是关闭状态。
-
-### 本地二开：天邑 SCTY 新固件适配（2026-12 真机验证）
-
-| 机型 / 问题 | 实现 |
-|---|---|
-| 天邑 SCTY 新固件（电信，ty_httpd 8080，2026-12 真机） | `probe_http` 同时看 `/` 与 `/login.html`（新固件 `/` 只回 JS 跳转）；`enable_telnet` 支持 `BaseMac=(...)` → `?Verification_code=<su 候选>` → `status=SUCCESS`；`login_post` 改 UTF-8 Base64 密码（失败回 404）；`su_candidates` 补全公开五表算法 CT1–CT5；`_su_attempt` 在 busybox 无 `id` applet 时回退读 `/proc/self/status`；`extract` 在 su 后先试 DBus `com.ctc.igd1.SysCmd.GetTAPasswd` 取 TA 口令（本机 psi 里没有 `X_CT-COM_TeleComAccount`），经 8080 `telecomadmin` 登录 + `MU_User_Management.html` 验证；`ung220z.py -i 192.168.1.1` 全流程跑通 |
-
-### 本地二开：天邑 SCTY 电信博通（TEWA-768G / 708E，待真机验证）
-
-| 机型 / 问题 | 实现 |
-|---|---|
-| 天邑 TEWA-768G（电信 SCTY / Broadcom，ty_httpd 8080 + `/data/psi`） | 新增 `ontkit/scty.py` + `ontkit scty` + `models/tewa768g.py`：`GET /entelnet.cgi` 开 Telnet → 单次 `telnetadmin/telnetadmin` 登录 → 读 `/sys/class/net/br0/address`（回退 `eth0`）→ MAC 派生 3 个 `su` 候选（CT1→CT2→CT3，失败间隔 `--su-wait` 默认 60s，不做多口令轮试）→ `/data/psi` 反向上传（PC 监听 9001 + 设备 `nc <pc> 9001 < /data/psi`；或设备 `curl --data-binary`，自动回退）→ `wc -c` + `md5sum` 校验 → LZW（offset 60、MSB-first、9→16bit、early change）→ XML 实体还原 → `X_CT-COM_TeleComAccount/Password` → 8080 登录验证（GET 768G / POST 708E 自动适配，超管独占页 `MU_User_Management.html` >1000B 且含 `telecomadmin`）。默认收尾 `/distelnet.cgi` 关闭 Telnet。`probe` 识别 `scty`；`--json` 输出机器可读结果（日志走 stderr）；新增 `tests/test_scty.py`（SU 向量、LZW 往返、XML 实体、GET/POST 登录判定） |
-
-平台依据：恩山 TEWA-768G 实测帖（tid=8500508）及作者附带 C# 工具 v1/v3 源码
-（`tewa_superpw_csharp`：v1 走 bind mount + FTP 拉 psi；v3 改直读 + 反向 nc，并修正
-708E 的 8080 登录为 POST、成功判据为 `logout`/`welcome`）。**新固件已于 2026-12 真机验证（见上节）；旧版 768G/708E 流程仍待真机复现**；
-`probe` 的 scty 页面特征（8080 根页含 `login.cgi`/`ty_httpd` 等）已按新固件修正。
-
-### 本地二开：烽火 HG5585F-C（上海联通，Pro 平台，已真机验证）
-
-| 机型 / 问题 | 实现 |
-|---|---|
-| 烽火 HG5585F-C（上海联通，V03.00.M0000，硬件 WKE2.094.906） | 新增 `ontkit/fiberhome_pro.py` + `ontkit fiberhome-pro` + `models/hg5585f_c.py`：`GET /fh_api/tmp/FHNCAPIS?ajaxmethod=get_refresh_sessionid` 免认证探测（probe / detect_family）；`POST /fh_tool/api` 用 MAC 派生 key/iv（`sha256(MAC)` 摘要按 `2i+2` / `3i+3` 抽 16 个 ASCII 字符）做 AES-128-CBC，`GetDevInfo` / `GetAdminAccount` / `GetTelnetInfo` 只读，`--enable-telnet` 才调 `TelnetEnable`（默认读完恢复 `telnet=0`）。实测（上海联通 HG5585F-C）：80 端口可用、8080 未监听，`GetAdminAccount` 返回 `adminname` / `adminpwd`；`/cgi-bin/ajax` 与 `web_get_brmad` 均 403，MAC 需由 `-m` 提供。新增 `tests/test_fiberhome_pro.py` |
+实测记录：天邑 SCTY 新固件（上海电信，ty_httpd 8080 + LuCI 80）与烽火 Pro 平台（上海联通定制智能网关，`CH_CU/Shanghai`，V03.00.M0000）均按上述流程拿到超管口令，Telnet 开关读完即复位；旧版 TEWA-768G / 708E 的 `su` 候选与 psi 流程仍待真机复现。
 
 ### v1.7（2026-12 Windows 批处理换行 / 新固件 SHA256 表单）
 
