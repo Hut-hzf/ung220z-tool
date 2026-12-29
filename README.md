@@ -3,7 +3,7 @@
 光猫（ONT）凭据自查工具箱：**UNG220Z 一键提取**，另含多厂商适配包 `ontkit`
 （中兴 / 烽火 / 华为 / 九联），以及固件指纹识别与分家族排障建议。
 
-支持机型与验证状态见 [机型兼容性](#机型兼容性)，其中只有 UNG220Z 经过真机验证。
+支持机型与验证状态见 [机型兼容性](#机型兼容性)：UNG220Z、HG6201T、HG6145D1、烽火 Pro 平台、天邑 SCTY 新固件经过真机验证，其余型号来自社区公开案例或 issue 日志。
 
 > ⚠️ 仅用于**你自己的设备**，用于找回自己忘记的管理密码、迁移宽带配置或安全自查。
 > 未经授权对他人设备使用属于违法行为，作者不承担任何责任。
@@ -32,13 +32,21 @@ dist/               # 打包产物
 ├── windows/        #   run.bat / build_exe.bat / 说明
 └── android/        #   Termux 与 Chaquopy 方案说明
 ontkit/             # 多厂商适配包
-├── cli.py          #   probe / zte / huawei 三个子命令
+├── cli.py          #   子命令：probe / zte / huawei / fiberhome-cu / fiberhome-pro / cu / tewa / scty
+├── core.py         #   HTTP 会话 + Telnet 客户端
 ├── zte_factory.py  #   中兴 webFac 工厂模式（AES-ECB 协议）
 ├── zte_web.py      #   中兴 .gch 登录、配置解密、凭据提取
 ├── huawei.py       #   华为 ssmp 登录、开 Telnet（实验性）
-└── core.py         #   HTTP 会话 + Telnet 客户端
-models/             # 按型号的入口脚本（自动补默认端口）
-├── ung853h.py  h3_2.py  g7615.py  hs8145x6.py  b866l1.py
+├── fiberhome.py    #   烽火 telnetenable.cgi + 工厂 CLI
+├── fiberhome_cu.py #   烽火联通 CU 平台（/cgi-bin/ajax，只读）
+├── fiberhome_pro.py#   烽火 Pro 平台（/fh_api + /fh_tool/api）
+├── fiberhome_hg6201t.py # 烽火 HG6201T（U 盘备份）
+├── scty.py         #   天邑 SCTY 电信博通
+├── tewa.py         #   天邑 TEWA / 移动 HGS
+├── cu_hidden.py    #   星网锐捷 SG651H 免登录 hidden_cmd.gch
+└── aes.py          #   纯标准库 AES-128-CBC（无 cryptography 时回退）
+models/             # 按型号的入口脚本（自动补默认端口，如 g7615 / tewa768g / hg5585f_c / fh_pro / sg651h）
+tests/              # 离线单元测试（python3 -m unittest discover -s tests）
 ```
 
 ## 一条命令搞定：自动识别 + 分发
@@ -65,6 +73,7 @@ python3 ung220z.py
 | `fiberhome_pro` | 烽火 Pro 平台 `/fh_tool/api`（MAC 派生 AES，读超管口令） | MAC |
 | `tewa` | 天邑 TEWA / 移动 HGS（`/getObjs`，需浏览器 token） | `--token` |
 | `scty` | 天邑 SCTY 电信博通（`entelnet` → su → psi → 超管口令） | 无（自动） |
+| `cu_hidden` | 星网锐捷 SG651H：免登录 `hidden_cmd.gch` 命令页 → `sidbg` 解密读配置 | 无（`--hidden-pwd` 可选） |
 | `huawei` | 探测 `/` 与 `/cu.html` → 按账号类型登录；`--audit` 只读枚举菜单 | 用户名 + 密码（默认不猜口令） |
 | `hsan` | HSAN webcmcc 引擎（DH 会话密钥） | 无 |
 | `unknown` | **不处理** | — |
@@ -189,6 +198,9 @@ python3 -m ontkit scty -H 192.168.1.1 --json
 # 烽火 Pro 平台（HG5585F-C 等，/fh_api + 未认证 /fh_tool/api）
 # 用 MAC 派生 AES 密钥读超管口令（默认只读；--enable-telnet 才会动 Telnet）
 python3 -m ontkit fiberhome-pro -H 192.168.1.1 -m AA:BB:CC:DD:EE:FF
+
+# 星网锐捷 SG651H（联通）：免登录 hidden_cmd.gch 命令页 → sidbg 解密读配置
+python3 -m ontkit cu -H 192.168.1.1
 ```
 
 天邑 SCTY 的 `scty` 引擎要点：`GET :8080/entelnet.cgi` 开 Telnet ——
@@ -224,8 +236,8 @@ python3 models/hg5585f_c.py -H 192.168.1.1 -m AA:BB:CC:DD:EE:FF
 python3 models/fh_pro.py      -H 192.168.1.1        # 烽火 Pro 平台通用入口
 ```
 
-各型号的验证状态见 [ontkit/README.md](ontkit/README.md)：webFac 协议按公开实现移植并已自测，
-其余型号未经真机验证。
+各型号的验证状态见 [ontkit/README.md](ontkit/README.md)（含真机验证与待验证标注）。
+自测：`python3 -m unittest discover -s tests`。
 
 ## 排障
 
@@ -506,7 +518,7 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 
 ## 机型兼容性
 
-> **UNG220Z、HG6201T、HG5585F-C、天邑 SCTY（新固件）经过真机验证。** 其余型号来自社区公开案例或 issue 日志，
+> **UNG220Z、HG6201T、HG6145D1、HG5585F-C（烽火 Pro）、天邑 SCTY（新固件）经过真机验证。** 其余型号来自社区公开案例或 issue 日志，
 > 标注 📄 表示「有别人的成功记录，但我没有复现」。
 
 | 型号 | 状态 | 关键方法 | 来源 |
