@@ -32,7 +32,7 @@ dist/               # 打包产物
 ├── windows/        #   run.bat / build_exe.bat / 说明
 └── android/        #   Termux 与 Chaquopy 方案说明
 ontkit/             # 多厂商适配包
-├── cli.py          #   子命令：probe / zte / huawei / fiberhome-cu / fiberhome-pro / cu / tewa / scty
+├── cli.py          #   子命令：probe / zte / fiberhome / hg6201t / fiberhome-cu / fiberhome-pro / tewa / scty / cu / huawei
 ├── core.py         #   HTTP 会话 + Telnet 客户端
 ├── zte_factory.py  #   中兴 webFac 工厂模式（AES-ECB 协议）
 ├── zte_web.py      #   中兴 .gch 登录、配置解密、凭据提取
