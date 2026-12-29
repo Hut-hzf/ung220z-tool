@@ -18,6 +18,7 @@
 | 华为 HN8141N | 华为（e8-c） | Huawei | 8080 | `/asp/GetRandCount.asp` + Cookie 头登录 | 按 issue #64 实现，未复现 |
 | 天邑 TEWA-7100A | 天邑（移动） | TEWA HGS | 80 | `/getObjs` / `/setObjs` + `lastgood.xml`（需浏览器 token） | 按 issue #51 实现，未复现 |
 | 天邑 TEWA-768G / 708E / SCTY 新固件 | 天邑（电信 SCTY / Broadcom） | SCTY | 8080 | `entelnet.cgi`（新固件加 `Verification_code`）+ MAC 派生 5 个 `su` + DBus/`/data/psi` | ✅ 新固件真机验证（2026-12）；旧版 768G/708E 待验证 |
+| 星网锐捷 SG651H | 星网锐捷（联通） | CU hidden_cmd | 80 | `/hidden_cmd.gch?pwd=...` 免登录命令页 | 按 issue #87 实现，未复现 |
 | 中兴 F7615UV3b / F673AV9a / F650 / G7611V2 / GS3202 | 中兴 | ZTE | 8080 | `webFac` 工厂模式 | 未验证 |
 | 九联 UNG953H-S | 九联 | HSAN webcmcc | 80 | `web_gen_dh_key.cgi` 会话密钥 | 有公开脚本（PR #8） |
 | 华为 HS8145X6 | 华为 | 华为 ssmp | 80 | Web 登录 → 开 Telnet | 实验性 |
@@ -244,3 +245,8 @@ UTF-8 Base64；su 后优先试 DBus `com.ctc.igd1.SysCmd.GetTAPasswd` 取超管�
 `X_CT-COM_TeleComAccount` 时），拿不到再走 `/data/psi` LZW 流程。
 `probe_http()` 不再限定 8080，自定义 `--http-port` 也能被探测；
 主脚本 `ung220z.py` 也已接入 `scty` 分发（`detect_family` 可识别）。
+
+```bash
+# 星网锐捷 SG651H：免登录 hidden_cmd.gch 直接解密配置
+python3 -m ontkit cu -H 192.168.1.1
+```

@@ -607,6 +607,7 @@ FAMILY_LABELS = {
     "fiberhome_cu": "烽火联通 CU 平台（/cgi-bin/ajax）",
     "fiberhome_pro": "烽火 Pro 平台（/fh_api + /fh_tool/api）",
     "scty": "天邑 SCTY 电信博通（ty_httpd）",
+    "cu_hidden": "联通 hidden_cmd.gch 免登录命令页（锐捷 SG651H）",
 }
 
 
@@ -626,6 +627,14 @@ def detect_family(ip, timeout=8):
         except Exception as e:
             log("DEBUG", ":%d 首页读取失败: %s" % (port, e))
     joined = " ".join(t for _, t in texts)
+
+    if 80 in ports:
+        try:
+            from ontkit import cu_hidden as _cuh
+            if _cuh.probe(ip, 80, timeout):
+                return "cu_hidden", "联通 hidden_cmd.gch 免登录命令页（issue #87）", 80
+        except Exception:
+            pass
 
     if "getpage.gch" in joined or "frm_logintoken" in joined:
         if "sha256" in joined or "userrandomnum" in joined:
@@ -876,6 +885,21 @@ def run_tewa(ip, a):
     return 3
 
 
+def run_cu_hidden(ip, a):
+    """联通 hidden_cmd.gch 免登录命令页（星网锐捷 SG651H，issue #87）。"""
+    try:
+        from ontkit import cu_hidden
+    except ImportError:
+        log("WARN", "缺少 ontkit 目录，无法处理该设备")
+        return 8
+    pwd = getattr(a, "hidden_pwd", None) or "aDm8H%MdA"
+    log("INFO", "使用联通 hidden_cmd.gch 免登录命令页（issue #87）")
+    res = cu_hidden.extract(ip, 80, pwd, a.timeout)
+    if res.get("ok"):
+        return 0
+    return 3
+
+
 def run_huawei(ip, a):
     try:
         from ontkit import huawei
@@ -980,6 +1004,8 @@ def main():
     ap.add_argument("--unlock", action="store_true", help="Web 被会话锁占住时，重启 httpd 解锁")
     ap.add_argument("--token", default=None,
                     help="天邑 TEWA / 移动 HGS：浏览器 Cookie 里的 token（登录接口未公开）")
+    ap.add_argument("--hidden-pwd", default=None,
+                    help="联通 hidden_cmd.gch 的 pwd 参数（默认 aDm8H%%MdA）")
     a = ap.parse_args()
 
     logfile = "ung220z_%s.log" % time.strftime("%Y%m%d_%H%M%S")
@@ -1025,6 +1051,8 @@ def main():
             return run_scty(ip, a, hit_port or 8080)
         if fam == "tewa":
             return run_tewa(ip, a)
+        if fam == "cu_hidden":
+            return run_cu_hidden(ip, a)
         if fam == "huawei":
             return run_huawei(ip, a)
         if fam == "hsan":

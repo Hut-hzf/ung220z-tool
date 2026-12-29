@@ -7,6 +7,7 @@
 import base64
 import hashlib
 import html as html_mod
+import random
 import re
 
 from .core import Http, Telnet, log
@@ -31,6 +32,9 @@ class ZteWeb:
     @staticmethod
     def _token(html):
         m = re.search(r'Frm_Logintoken"\)\.value\s*=\s*"(\d+)"', html)
+        if not m:
+            # 新固件（issue #80）是 <input id="Frm_Logintoken" value="0">
+            m = re.search(r'Frm_Logintoken["\'][^>]*value=["\']?(\d+)', html or "")
         return m.group(1) if m else "7"
 
     @staticmethod
@@ -48,6 +52,9 @@ class ZteWeb:
             rnd = m.group(1)
         tok = ""
         m = re.search(r'Frm_Loginchecktoken["\']?\)?\.value\s*=\s*["\']([^"\']*)["\']', html or "")
+        if not m:
+            # 新固件是 <input id="Frm_Loginchecktoken" value="...">
+            m = re.search(r'Frm_Loginchecktoken["\'][^>]*value=["\']([^"\']*)["\']', html or "")
         if m:
             tok = m.group(1)
         return rnd, tok
@@ -58,14 +65,23 @@ class ZteWeb:
         if self.is_sha256_login(html):
             rnd, checktok = self._sha256_payload(html)
             if not rnd:
-                log("WARN", "识别到 SHA256 登录页，但取不到 UserRandomNum；登录大概率失败")
+                # 新固件（issue #80）的随机数由页面 JS 生成，不在 HTML 里
+                rnd = str(random.randint(10000000, 99999999))
+                log("INFO", "登录页未给出 UserRandomNum，本地随机生成（%s）" % rnd)
             digest = hashlib.sha256((self.password + rnd).encode()).hexdigest()
-            log("INFO", "使用 SHA256 登录（sha256(明文+UserRandomNum)，随机数 %s）"
-                % (rnd or "?"))
+            log("INFO", "使用 SHA256 登录（sha256(明文+随机数)，随机数 %s）" % rnd)
+            # SHA256 登录页统一用新表单（issue #80 的 V3.0.6P2T4，同时覆盖
+            # issue #71 的 F7615UV3b-G-C —— 两者的 JS 都引用 UserRandomNum）：
+            # Username / Password / UserNM / UserPW / UserRandomNum /
+            # Frm_Logintoken / Frm_Loginchecktoken
             data = {
-                "username": self.user, "logincode": digest, "textpwd": "",
-                "frashnum": "", "ieversion": "1",
-                "Frm_Logintoken": token, "Frm_Loginchecktoken": checktok,
+                "Username": self.user,
+                "Password": self.password,
+                "UserNM": self.user,
+                "UserPW": digest,
+                "UserRandomNum": rnd,
+                "Frm_Logintoken": token,
+                "Frm_Loginchecktoken": checktok,
                 "action": "login",
             }
         else:

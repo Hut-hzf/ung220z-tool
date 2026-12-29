@@ -1,0 +1,8 @@
+# Windows 批处理必须用 CRLF（issue #86：LF 会让 cmd.exe 解析 if 括号块出错）
+*.bat text eol=crlf
+*.cmd text eol=crlf
+# 其余文本统一 LF
+*.py text eol=lf
+*.sh text eol=lf
+*.md text eol=lf
+*.spec text eol=lf

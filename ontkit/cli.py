@@ -95,6 +95,16 @@ def cmd_probe(a):
             else:
                 log("DATA", "  页面含 boaform/webcmcc 字样，但 web_gen_dh_key.cgi 无 auc_private，"
                             "不是 HSAN（issue #66 的误判）")
+        # 联通 hidden_cmd.gch 免登录命令页（星网锐捷 SG651H，issue #87）
+        if port == 80:
+            try:
+                from . import cu_hidden
+                if cu_hidden.probe(a.host, 80):
+                    verdict.append("cu_hidden")
+                    log("DATA", "  特征：联通 hidden_cmd.gch 免登录命令页")
+            except Exception:
+                pass
+
         # 天邑 TEWA / 移动 HGS：GET /getLogStatus 返回 login/isAdmin 字段
         if port == 80:
             try:
@@ -152,7 +162,9 @@ def cmd_probe(a):
 
     family = "unknown"
     # 烽火的页面特征比「8080 上有 JSON 服务」这类弱信号可靠，优先判烽火
-    if "fiberhome-cu" in verdict:
+    if "cu_hidden" in verdict:
+        family = "cu_hidden"        # 页面同时有 .gch 特征，必须排在 zte 前面
+    elif "fiberhome-cu" in verdict:
         family = "fiberhome_cu"      # 注意：不能用子串匹配，否则会被算成 fiberhome
     elif "fiberhome-pro" in verdict:
         family = "fiberhome_pro"
@@ -194,6 +206,10 @@ def cmd_probe(a):
         log("HINT", "天邑 SCTY 电信博通（TEWA-768G / 708E 等，ty_httpd）：")
         log("HINT", "  确认直连 192.168.1.x、关掉代理 TUN，再执行：")
         log("HINT", "  python3 -m ontkit scty -H %s%s" % (a.host, port_opt))
+        return 0
+    if "cu_hidden" in verdict:
+        log("HINT", "命中免登录命令页 hidden_cmd.gch（SG651H，issue #87）：")
+        log("HINT", "  python3 -m ontkit cu -H %s" % a.host)
         return 0
     if "tewa" in verdict:
         log("HINT", "天邑 TEWA / 移动 HGS 平台：先在浏览器用贴纸账号登录，")
@@ -495,6 +511,15 @@ def cmd_tewa(a):
     return 1
 
 
+# ─────────────────────────── cu（hidden_cmd.gch） ───────────────────────────
+def cmd_cu_hidden(a):
+    """联通 hidden_cmd.gch 免登录命令页：解密配置并提取凭据（issue #87）。"""
+    from . import cu_hidden
+
+    res = cu_hidden.extract(a.host, a.port, a.pwd, a.timeout)
+    return 0 if res.get("ok") else 1
+
+
 # ─────────────────────────── hg6201t ───────────────────────────
 def cmd_hg6201t(a):
     from . import fiberhome_hg6201t
@@ -729,6 +754,15 @@ def main(argv=None):
     sc.add_argument("--json", action="store_true",
                     help="stdout 只输出 JSON 结果，过程日志写 stderr")
     sc.set_defaults(func=cmd_scty)
+
+    cu = sub.add_parser("cu", aliases=["cu-hidden"],
+                        help="联通 hidden_cmd.gch 免登录命令页：sidbg 解密并提取凭据（SG651H）")
+    cu.add_argument("-H", "--host", required=True)
+    cu.add_argument("-p", "--port", type=int, default=80)
+    cu.add_argument("--pwd", default="aDm8H%MdA",
+                    help="hidden_cmd.gch 的 pwd 参数（默认厂商口令 aDm8H%%MdA）")
+    cu.add_argument("--timeout", type=float, default=8.0)
+    cu.set_defaults(func=cmd_cu_hidden)
 
     h = sub.add_parser("huawei", help="华为系：登录 / 开 Telnet / shell")
     h.add_argument("-H", "--host", required=True)

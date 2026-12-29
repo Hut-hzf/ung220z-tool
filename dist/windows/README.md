@@ -54,3 +54,9 @@ wine ~/.wine/drive_c/users/$USER/AppData/Local/Programs/Python/Python311/python.
 - 体积大（wine 约 700MB）、耗时长，且 wine 下的 PyInstaller 偶有兼容问题
 - **不如直接在 Windows 上双击 `build_exe.bat` 稳妥**
 - 产物同样在 `dist/ung220z.exe`
+
+## 关于换行符
+
+`run.bat` / `build_exe.bat` 必须是 **CRLF**（Windows 批处理）换行；
+仓库根目录的 `.gitattributes` 已固定 `*.bat text eol=crlf`。如果从网页复制粘贴导致变成 LF，
+`cmd.exe` 可能把 `if ( ... )` 括号块解析错乱（issue #86）。
