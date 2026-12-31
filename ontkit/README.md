@@ -18,6 +18,7 @@
 | 星网锐捷 SG651H | 星网锐捷（联通） | CU hidden_cmd | 80 | `/hidden_cmd.gch?pwd=...` 免登录命令页 | 按 issue #87 实现，未复现 |
 | 中兴 F7615UV3b / F673AV9a / F650 / G7611V2 / GS3202 | 中兴 | ZTE | 8080 | `webFac` 工厂模式 | 未验证 |
 | 九联 UNG953H-S | 九联 | HSAN webcmcc | 80 | `web_gen_dh_key.cgi` 会话密钥 | 有公开脚本（PR #8） |
+| 星网锐捷 SG350HXV3 | 星网锐捷（移动） | HSAN webcmcc + 配置容器 | 80 | Telnet `/tmp/sh` + 8686 + lastgood 容器离线解密 | ✅ 真机验证 |
 | 华为 HS8145X6 | 华为 | 华为 ssmp | 80 | Web 登录 → 开 Telnet | 实验性 |
 | 华为 B866-L1 | 华为 | 华为 ssmp | 80 | 同上 | 实验性 |
 
@@ -45,6 +46,7 @@ python3 models/g7615.py    -H 192.168.1.1 --mode factory --enable-telnet
 python3 models/hs8145x6.py -H 192.168.1.1
 python3 models/b866l1.py   -H 192.168.1.1
 python3 models/hg6201t.py  -H 192.168.1.1 -u useradmin -P '普通用户密码'
+python3 models/sg350hxv3.py -H 192.168.1.1 -P '<Telnet 口令>'
 ```
 
 ## 中兴系原理
@@ -104,6 +106,24 @@ sidbg 1 DB decry /userconfig/cfg/db_user_cfg.xml
 - 开启入口各固件不同，工具会依次尝试 `/onttelnet.cgi`、`/enableTelnet.cgi` 等，失败则提示在 Web「安全 → 设备访问控制」手动开启
 
 华为的 `su` 密码由设备序列号推导，各版本算法不一，本工具**未内置**该算法，避免给出不可靠结果。
+
+## 星网锐捷 SG350HXV3 流程（HSAN webcmcc + 配置容器）
+
+```bash
+python3 models/sg350hxv3.py -H 192.168.1.1 -P '<Telnet 口令>' --json
+```
+
+1. Telnet(23) 用普通账号登录，执行 `/tmp/sh`（固件预置的 setuid busybox sh）→ `euid=0(root)`
+2. 把 `/config/work{,b}/lastgood.xml` 拷进 `/tmp/www/pull/`，记录设备侧 `md5sum`
+3. 裸 socket `GET :8686/pull/<name>` 取回容器（走系统代理会被拦成 503，故绕开 urllib）
+4. 本地解密：`pwd = blob1^blob2^blob3`、`salt = blob4`、`PBKDF2-SHA256(10000)` → 两级 AES-CBC 得 mainkey
+5. 逐帧（0x410）AES-128-CBC 解出 gzip → tar → 明文 XML，解析 `SYSMNG_ACCOUNT_ATTR_TAB`
+6. 主备两分区交叉校验（mainkey 与超管口令都一致才算成功），顺带输出 `WAN_CONNECTION_ATTR_TAB`
+
+`lastgood.xml` 扩展名是 xml，**内容是加密容器**。工具只读：不写设备配置、不改任何口令。
+TR-069 会下发新的超管口令，所以每次运行都重新读一遍当前值，口令变了重跑即可。
+
+格式与逆向过程详见 [docs/sg350hxv3.md](../docs/sg350hxv3.md)。
 
 ## 已知限制
 

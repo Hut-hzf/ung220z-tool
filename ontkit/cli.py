@@ -2,6 +2,7 @@
 """命令行入口：probe / zte / huawei。"""
 import argparse
 import getpass
+import json
 import os
 import re
 import socket
@@ -339,6 +340,31 @@ def cmd_cu_hidden(a):
     return 0 if res.get("ok") else 1
 
 
+# ─────────────────────────── sg350（HSAN webcmcc 容器） ───────────────────────────
+def cmd_sg350(a):
+    """星网锐捷 SG350HXV3：Telnet /tmp/sh 提权 → 8686 取配置容器 → 本地解密。"""
+    from . import hsan_sg350
+
+    password = a.telnet_password or os.environ.get("SG350HXV3_TELNET_PASS", "")
+    if not password:
+        if sys.stdin.isatty():
+            password = getpass.getpass("Telnet 口令: ")
+        else:
+            password = input("Telnet 口令: ").rstrip("\r\n")
+
+    res = hsan_sg350.extract(
+        a.host, port=a.pull_port, telnet_port=a.telnet_port,
+        user=a.telnet_user, password=password,
+        save_dir=a.save_dir, timeout=a.timeout)
+    if a.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    if res.get("ok"):
+        return 0
+    if res.get("reason") == "telnet_auth":
+        return 4
+    return 3 if res.get("reason") == "telnet_closed" else 1
+
+
 # ─────────────────────────── hg6201t ───────────────────────────
 def cmd_hg6201t(a):
     from . import fiberhome_hg6201t
@@ -549,6 +575,23 @@ def main(argv=None):
                     help="hidden_cmd.gch 的 pwd 参数（默认厂商口令 aDm8H%%MdA）")
     cu.add_argument("--timeout", type=float, default=8.0)
     cu.set_defaults(func=cmd_cu_hidden)
+
+    sg = sub.add_parser("sg350",
+                        help="星网锐捷 SG350HXV3：Telnet setuid shell + 8686 取配置容器并解密")
+    sg.add_argument("-H", "--host", required=True)
+    sg.add_argument("-p", "--port", type=int, default=80,
+                    help="管理页端口（设备固定 80；仅用于与其它子命令保持一致的参数位）")
+    sg.add_argument("--pull-port", type=int, default=8686,
+                    help="取回配置容器的 httpd 端口（固件默认 8686）")
+    sg.add_argument("--telnet-port", type=int, default=23)
+    sg.add_argument("--telnet-user", default="admin",
+                    help="Telnet 普通账号，固件族默认 admin，可按真机覆盖")
+    sg.add_argument("--telnet-password", default="",
+                    help="Telnet 口令；省略则交互输入，也可用 SG350HXV3_TELNET_PASS")
+    sg.add_argument("--timeout", type=float, default=20.0)
+    sg.add_argument("--save-dir", default=None, help="把结果 JSON 落到该目录")
+    sg.add_argument("--json", action="store_true", help="把结果 JSON 打到标准输出")
+    sg.set_defaults(func=cmd_sg350)
 
     h = sub.add_parser("huawei", help="华为系：登录 / 开 Telnet / shell")
     h.add_argument("-H", "--host", required=True)
