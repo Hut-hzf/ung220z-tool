@@ -7,6 +7,7 @@ import os
 import re
 import socket
 import sys
+import time
 
 from .core import Http, Telnet, log
 
@@ -37,6 +38,8 @@ def cmd_probe(a):
 
     verdict = []
     titles = []
+    fh_pro_port = None
+    scty_port = None
     for port in [p for p in found if p != 443]:
         try:
             scheme = "http"
@@ -57,6 +60,16 @@ def cmd_probe(a):
         if "ssmp" in low or "cu.html" in low or "getrandcount" in low:
             verdict.append("huawei(ssmp)")
             log("DATA", "  特征：华为 ssmp / 联通 CU 登录页")
+        # 天邑 SCTY 电信博通（TEWA-768G/708E）：ty_httpd 首页特征（任意被探测端口）
+        try:
+            from . import scty as _scty
+            if _scty.probe_http(a.host, port, timeout=5):
+                verdict.append("scty")
+                if scty_port is None:
+                    scty_port = port
+                log("DATA", "  特征：天邑 SCTY 电信博通（ty_httpd / login.cgi）")
+        except Exception:
+            pass
         if "unionman" in low:
             verdict.append("unionman")
         if "fiberhome" in low or "fhdata" in low:
@@ -117,6 +130,25 @@ def cmd_probe(a):
             except Exception:
                 pass
 
+        # 烽火 Pro 平台（/fh_api + /fh_tool/api）：get_refresh_sessionid 免认证返回 sessionid
+        if port in (80, 8080):
+            try:
+                from . import fiberhome_pro
+                pst = fiberhome_pro.probe_session_status(a.host, port)
+                if pst == "hit":
+                    verdict.append("fiberhome-pro")
+                    if fh_pro_port is None:
+                        fh_pro_port = port
+                    log("DATA", "  特征：烽火 Pro 平台（/fh_api/tmp/FHNCAPIS，免认证 get_refresh_sessionid）")
+                elif pst == "rate_limited":
+                    log("WARN", "  烽火 Pro 探测被限流（HTTP 204/429），本次未确认；稍后重试")
+            except ImportError as e:
+                # 以前这里是 except Exception: pass，缺包时烽火 Pro 设备会被
+                # 静默判成「未匹配到已知框架」，看着像设备不支持，其实是自己缺依赖
+                log("WARN", "  烽火 Pro 探测跳过：缺少依赖（%s）" % e)
+            except Exception as e:
+                log("DEBUG", "  烽火 Pro 探测异常：%s" % e)
+
         try:
             wf, wst = h.post("/webFac", "SendSq.gch", raw=False)
             wf = (wf or "").strip()
@@ -137,6 +169,8 @@ def cmd_probe(a):
         family = "cu_hidden"        # 页面同时有 .gch 特征，必须排在 zte 前面
     elif "fiberhome-cu" in verdict:
         family = "fiberhome_cu"      # 注意：不能用子串匹配，否则会被算成 fiberhome
+    elif "fiberhome-pro" in verdict:
+        family = "fiberhome_pro"
     elif any("fiberhome" in v for v in verdict):
         family = "fiberhome"
     elif any("zte" in v for v in verdict):
@@ -145,6 +179,8 @@ def cmd_probe(a):
         family = "huawei"
     elif any("hsan" in v for v in verdict):
         family = "hsan"
+    elif any(v == "scty" for v in verdict):
+        family = "scty"
     elif any(v == "tewa" for v in verdict):
         family = "tewa"
     log("INFO", "判定家族：%s" % family)
@@ -168,6 +204,12 @@ def cmd_probe(a):
         _e8c_cache["v"] = hit
         return hit
 
+    if "scty" in verdict:
+        port_opt = " --http-port %d" % scty_port if scty_port not in (None, 8080) else ""
+        log("HINT", "天邑 SCTY 电信博通（TEWA-768G / 708E 等，ty_httpd）：")
+        log("HINT", "  确认直连 192.168.1.x、关掉代理 TUN，再执行：")
+        log("HINT", "  python3 -m ontkit scty -H %s%s" % (a.host, port_opt))
+        return 0
     if "cu_hidden" in verdict:
         log("HINT", "命中免登录命令页 hidden_cmd.gch（SG651H，issue #87）：")
         log("HINT", "  python3 -m ontkit cu -H %s" % a.host)
@@ -184,6 +226,11 @@ def cmd_probe(a):
     if "fiberhome-cu" in verdict:
         log("HINT", "这是烽火联通 CU 平台（/cgi-bin/ajax 后端），与 telnetenable.cgi 那套不同：")
         log("HINT", "  python3 -m ontkit fiberhome-cu -H %s -u user -P '贴纸密码'" % a.host)
+        return 0
+    if "fiberhome-pro" in verdict:
+        port_opt = " -p %d" % fh_pro_port if fh_pro_port not in (None, 80) else ""
+        log("HINT", "这是烽火 Pro 平台（/fh_api + /fh_tool/api，如 HG5585F-C）：")
+        log("HINT", "  python3 -m ontkit fiberhome-pro -H %s -m <MAC>%s" % (a.host, port_opt))
         return 0
     if "luci" in verdict:
         # 80 是电信门户壳时，8080 可能是华为 e8-c（issue #64）
@@ -311,6 +358,139 @@ def cmd_fiberhome_cu(a):
         return 1
     if not res.get("ok"):
         return 4 if res.get("reason") == "login_failed" else 3
+    return 0
+
+
+# ─────────────────────────── scty (天邑 电信博通) ───────────────────────────
+def _scty_exit_code(res):
+    if res.get("ok"):
+        return 0
+    reason = res.get("reason", "")
+    if reason in ("http_unreachable", "unreachable"):
+        return 2
+    if reason in ("entelnet_failed", "telnet_login_failed",
+                  "telnet_relogin_failed", "telnet_unreachable"):
+        return 3
+    if reason in ("su_failed", "su_candidates_empty", "super_verify_failed",
+                  "no_telecom_password"):
+        return 4
+    if reason in ("psi_missing", "export_failed", "decode_failed",
+                  "pc_ip_unknown", "mac_not_found"):
+        return 5
+    return 1
+
+
+def cmd_scty(a):
+    """天邑 SCTY 电信博通（TEWA-768G / 708E）：entelnet → su → psi → 超管口令。"""
+    from . import scty
+
+    def errlog(tag, msg):
+        print("[%s] %-6s %s" % (time.strftime("%H:%M:%S"), tag, msg),
+              file=sys.stderr, flush=True)
+
+    res = scty.extract(
+        a.host, http_port=a.http_port, telnet_port=a.telnet_port,
+        export_method=a.export, pc_ip=a.pc_ip, listen_port=a.listen_port,
+        su_wait=a.su_wait, keep_telnet=a.keep_telnet,
+        verify=not a.no_verify, timeout=a.timeout,
+        log=errlog if a.json else None)
+
+    if a.json:
+        print(json.dumps(res, ensure_ascii=False))
+    else:
+        if res.get("ok"):
+            log("DATA", "超管账号 %s / %s" % (res.get("super_user"), res.get("super_password")))
+            if res.get("verified"):
+                log("DATA", "验证通过（%s 登录 + MU_User_Management.html 含 telecomadmin）"
+                    % str(res.get("verify_method") or "").upper())
+            elif res.get("verified") is None:
+                log("WARN", "已跳过 8080 验证（--no-verify）")
+            if res.get("telnet_user") or res.get("telnet_password"):
+                log("DATA", "Telnet 账号 %s / %s" % (res.get("telnet_user"), res.get("telnet_password")))
+            if res.get("local_login"):
+                log("DATA", "本地登录口令 %s" % res.get("local_login"))
+            for p in res.get("pppoe") or []:
+                log("DATA", "PPPoE %s / %s (%s)" % (p.get("user"), p.get("password"), p.get("connection_type")))
+            for i, k in enumerate(res.get("wifi") or []):
+                log("DATA", "WiFi 口令[%d] %s" % (i + 1, k))
+            if res.get("acs_url"):
+                log("DATA", "TR-069 ACS %s" % res.get("acs_url"))
+        else:
+            log("WARN", "未取到超管口令：%s" % res.get("reason"))
+    return _scty_exit_code(res)
+
+# ─────────────────────────── fiberhome-pro ───────────────────────────
+def cmd_fiberhome_pro(a):
+    """烽火 Pro 平台（/fh_api + /fh_tool/api）：MAC 派生密钥读超管口令。"""
+    try:
+        from . import fiberhome_pro
+    except ImportError as e:
+        log("WARN", "缺少依赖，无法处理烽火 Pro 设备：%s" % e)
+        return 8
+
+    mac = a.mac
+    if not mac:
+        mac = fiberhome_pro.discover_mac(a.host)
+        if mac:
+            log("INFO", "从本机邻居表读出 MAC %s" % mac)
+        else:
+            mac = input("光猫 MAC（背面标签，如 AA:BB:CC:DD:EE:FF）: ").strip()
+    try:
+        res = fiberhome_pro.extract(
+            a.host, mac, port=a.port, timeout=a.timeout,
+            enable_telnet=a.enable_telnet, restore=not a.no_restore)
+    except Exception as e:
+        log("WARN", "%s: %s" % (e.__class__.__name__, e))
+        return 1
+    dev = res.get("device") or {}
+    if dev:
+        log("DATA", "设备 %s  %s  HW %s  SN %s  %s/%s" % (
+            dev.get("model") or dev.get("devicetype") or "?",
+            dev.get("softwareversion") or "?", dev.get("hardwareversion") or "?",
+            dev.get("serialnum") or "?", dev.get("operator_name") or "?",
+            dev.get("area_code") or "?"))
+    tel = res.get("telnet") or {}
+    parts = ["%s=%s" % (k, tel.get(k)) for k in
+             ("info1", "info2", "info3", "info4") if tel.get(k)]
+    if parts:
+        log("DATA", "GetTelnetInfo  " + "  ".join(parts))
+    if not res.get("ok"):
+        detail = ("（%s）" % res["detail"]) if res.get("detail") else ""
+        log("WARN", "未取到超管口令：%s%s" % (res.get("reason") or "unknown", detail))
+        reason = res.get("reason") or ""
+        if reason == "no_admin_password":
+            return 4
+        if reason in ("timeout", "network_error"):
+            return 2
+        return 3
+    log("DATA", "超管账号：%s  密码：%s" % (
+        res.get("adminname") or "?", res.get("adminpwd")))
+    if a.enable_telnet:
+        log("DATA", "23 端口：运行前=%s → 运行后=%s" % (
+            res.get("telnet_state_before") or "?",
+            res.get("telnet_state_after") or "?"))
+        if res.get("telnet_note"):
+            log("INFO", res["telnet_note"])
+        if res.get("telnet_enable") is not None:
+            log("DATA", "TelnetEnable(1) → result=%r" % res["telnet_enable"].get("result"))
+        if res.get("telnet_enable_error"):
+            log("WARN", "TelnetEnable(1) 失败：%s（%s）" % (
+                res["telnet_enable_error"], res.get("telnet_enable_detail") or ""))
+        if res.get("telnet_enable_observed_open") is False:
+            log("WARN", "TelnetEnable(1) 已返回成功，但 23 未观察到开放（可能被过滤）")
+        if res.get("telnet_disable") is not None:
+            log("DATA", "TelnetEnable(0) → result=%r" % res["telnet_disable"].get("result"))
+        if res.get("telnet_disable_error"):
+            log("WARN", "TelnetEnable(0) 失败：%s（%s）" % (
+                res["telnet_disable_error"], res.get("telnet_disable_detail") or ""))
+        if res.get("telnet_enable") is not None:
+            if res.get("telnet_state_after") == "open":
+                if a.no_restore:
+                    log("INFO", "Telnet 保持开启（--no-restore）")
+                else:
+                    log("WARN", "TelnetEnable(0) 后 23 仍开放，请手动确认")
+            elif not a.no_restore and res.get("telnet_state_before") == "closed":
+                log("INFO", "已恢复初始状态（23 关闭）")
     return 0
 
 
@@ -561,6 +741,18 @@ def main(argv=None):
     cu.add_argument("-P", "--password", default="", help="Web 密码")
     cu.set_defaults(func=cmd_fiberhome_cu)
 
+    pr = sub.add_parser("fiberhome-pro",
+                        help="烽火 Pro 平台（/fh_api + /fh_tool/api）：MAC 派生密钥读超管口令")
+    pr.add_argument("-H", "--host", required=True)
+    pr.add_argument("-p", "--port", type=int, default=80)
+    pr.add_argument("-m", "--mac", default=None, help="设备 MAC（背面标签），省略则交互输入")
+    pr.add_argument("--enable-telnet", action="store_true",
+                    help="23 未开时调用 TelnetEnable(1)；原本已开则不动（写设备状态，默认只读）")
+    pr.add_argument("--no-restore", action="store_true",
+                    help="配合 --enable-telnet：读完不关回（默认只把本次开启的 23 关回）")
+    pr.add_argument("--timeout", type=float, default=8.0)
+    pr.set_defaults(func=cmd_fiberhome_pro)
+
     tw = sub.add_parser("tewa",
                         help="天邑 TEWA / 移动 HGS：getObjs 取 Telnet 凭据、开启 Telnet 并读取超管口令")
     tw.add_argument("-H", "--host", required=True)
@@ -574,6 +766,27 @@ def main(argv=None):
     tw.add_argument("--telnet-port", type=int, default=23)
     tw.add_argument("--timeout", type=float, default=8.0)
     tw.set_defaults(func=cmd_tewa)
+
+    sc = sub.add_parser("scty",
+                        help="天邑 SCTY 电信博通（TEWA-768G/708E）：开 Telnet → su → psi → 超管口令")
+    sc.add_argument("-H", "--host", required=True)
+    sc.add_argument("--http-port", type=int, default=8080, help="ty_httpd 端口（默认 8080）")
+    sc.add_argument("--telnet-port", type=int, default=23)
+    sc.add_argument("--export", choices=["auto", "nc", "curl"], default="auto",
+                    help="psi 导出方式（默认 auto：先反向 nc，再 curl 上传）")
+    sc.add_argument("--pc-ip", default="", help="本机在光猫网段的 IP（默认自动探测）")
+    sc.add_argument("--listen-port", type=int, default=9001,
+                    help="反向 nc / curl 上传的本机监听端口")
+    sc.add_argument("--su-wait", type=float, default=60.0,
+                    help="su 候选失败后的等待秒数（3 次错锁 60 秒，且与 Telnet 登录共用计数）")
+    sc.add_argument("--keep-telnet", action="store_true",
+                    help="完成后不关闭 Telnet（默认调用 /distelnet.cgi 关闭）")
+    sc.add_argument("--no-verify", action="store_true",
+                    help="跳过 8080 超管页验证（默认验证）")
+    sc.add_argument("--timeout", type=float, default=8.0)
+    sc.add_argument("--json", action="store_true",
+                    help="stdout 只输出 JSON 结果，过程日志写 stderr")
+    sc.set_defaults(func=cmd_scty)
 
     cu = sub.add_parser("cu", aliases=["cu-hidden"],
                         help="联通 hidden_cmd.gch 免登录命令页：sidbg 解密并提取凭据（SG651H）")

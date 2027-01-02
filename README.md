@@ -3,7 +3,7 @@
 光猫（ONT）凭据自查工具箱：**UNG220Z 一键提取**，另含多厂商适配包 `ontkit`
 （中兴 / 烽火 / 华为 / 九联），以及固件指纹识别与分家族排障建议。
 
-支持机型与验证状态见 [机型兼容性](#机型兼容性)，其中只有 UNG220Z 经过真机验证。
+支持机型与验证状态见 [机型兼容性](#机型兼容性)：UNG220Z、HG6201T、HG6145D1、烽火 Pro 平台、天邑 SCTY 新固件经过真机验证，其余型号来自社区公开案例或 issue 日志。
 
 > ⚠️ 仅用于**你自己的设备**，用于找回自己忘记的管理密码、迁移宽带配置或安全自查。
 > 未经授权对他人设备使用属于违法行为，作者不承担任何责任。
@@ -32,14 +32,23 @@ dist/               # 打包产物
 ├── windows/        #   run.bat / build_exe.bat / 说明
 └── android/        #   Termux 与 Chaquopy 方案说明
 ontkit/             # 多厂商适配包
-├── cli.py          #   probe / zte / huawei 三个子命令
+├── cli.py          #   子命令：probe / zte / fiberhome / hg6201t / fiberhome-cu / fiberhome-pro / tewa / scty / cu / huawei
+├── core.py         #   HTTP 会话 + Telnet 客户端
 ├── zte_factory.py  #   中兴 webFac 工厂模式（AES-ECB 协议）
 ├── zte_web.py      #   中兴 .gch 登录、配置解密、凭据提取
 ├── huawei.py       #   华为 ssmp 登录、开 Telnet（实验性）
-└── core.py         #   HTTP 会话 + Telnet 客户端
-models/             # 按型号的入口脚本（自动补默认端口）
+├── fiberhome.py    #   烽火 telnetenable.cgi + 工厂 CLI
+├── fiberhome_cu.py #   烽火联通 CU 平台（/cgi-bin/ajax，只读）
+├── fiberhome_pro.py#   烽火 Pro 平台（/fh_api + /fh_tool/api）
+├── fiberhome_hg6201t.py # 烽火 HG6201T（U 盘备份）
+├── scty.py         #   天邑 SCTY 电信博通
+├── tewa.py         #   天邑 TEWA / 移动 HGS
+├── cu_hidden.py    #   星网锐捷 SG651H 免登录 hidden_cmd.gch
+└── aes.py          #   纯标准库 AES-128-CBC（无 cryptography 时回退）
+models/             # 按型号的入口脚本（自动补默认端口，如 g7615 / tewa768g / hg5585f_c / fh_pro / sg651h）
 ├── ung853h.py  h3_2.py  g7615.py  hs8145x6.py  b866l1.py
 └── h5_9.py         #   H5-9 主流程入口（含 td.gch 回退）
+tests/              # 离线单元测试（python3 -m unittest discover -s tests）
 ```
 
 ## 一条命令搞定：自动识别 + 分发
@@ -62,6 +71,11 @@ python3 ung220z.py
 |---|---|---|
 | `zte` | `telnet.gch`（H5-9 自动回退 `td.gch`）→ Telnet → `sidbg` 解密 | 用户名 + 密码 |
 | `fiberhome` | `telnetenable.cgi?key=<MAC>` → `admin/Fh@<MAC后6位>` | MAC |
+| `fiberhome_cu` | 烽火联通 CU 平台 `/cgi-bin/ajax`（只读，issue #46） | 用户名 + 密码 |
+| `fiberhome_pro` | 烽火 Pro 平台 `/fh_tool/api`（MAC 派生 AES，读超管口令） | MAC |
+| `tewa` | 天邑 TEWA / 移动 HGS（`/getObjs`，需浏览器 token） | `--token` |
+| `scty` | 天邑 SCTY 电信博通（`entelnet` → su → psi → 超管口令） | 无（自动） |
+| `cu_hidden` | 星网锐捷 SG651H：免登录 `hidden_cmd.gch` 命令页 → `sidbg` 解密读配置 | 无（`--hidden-pwd` 可选） |
 | `huawei` | 探测 `/` 与 `/cu.html` → 按账号类型登录；`--audit` 只读枚举菜单 | 用户名 + 密码（默认不猜口令） |
 | `hsan` | HSAN webcmcc 引擎（DH 会话密钥） | 无 |
 | `unknown` | **不处理** | — |
@@ -151,6 +165,9 @@ python3 ung220z.py -i 192.168.1.1 -u user -p '你的密码' --no-browser
 - 标准库即可，无需 pip 安装
 - 设备已开启 Telnet（脚本会自动通过 `telnet.gch` 尝试开启；H5-9 新固件自动回退 `td.gch`）
 
+> 烽火 Pro 平台可选装 `cryptography` 加速 AES 运算。未安装时，程序自动使用
+> `ontkit/aes.py` 中仅依赖 Python 标准库的实现。
+
 ## 原理说明
 
 | 环节 | 说明 |
@@ -174,7 +191,39 @@ python3 -m ontkit zte -H 192.168.1.1 -p 8080 --mode factory --enable-telnet
 # 华为系（HS8145X6 / B866-L1 / WO-37 等）
 # 普通账号走 /，超管走 /cu.html；--audit 只读枚举登录后的菜单，不改设置
 python3 -m ontkit huawei -H 192.168.1.1 -u user -P '贴纸密码' --audit
+
+# 天邑 SCTY 电信博通（TEWA-768G / 708E 等，8080 ty_httpd + /data/psi）
+# 先用 probe 确认；流程会开 Telnet、su 提权、导出 psi、解 LZW，并回 8080 验证
+python3 -m ontkit scty -H 192.168.1.1 --json
+
+# 烽火 Pro 平台（HG5585F-C 等，/fh_api + 未认证 /fh_tool/api）
+# 用 MAC 派生 AES 密钥读超管口令（默认只读；--enable-telnet 才会动 Telnet）
+python3 -m ontkit fiberhome-pro -H 192.168.1.1 -m AA:BB:CC:DD:EE:FF
+
+# 星网锐捷 SG651H（联通）：免登录 hidden_cmd.gch 命令页 → sidbg 解密读配置
+python3 -m ontkit cu -H 192.168.1.1
 ```
+
+天邑 SCTY 的 `scty` 引擎要点：`GET :8080/entelnet.cgi` 开 Telnet ——
+老固件直接回 `SUCCESS`；新固件（2026-12 实测天邑 SCTY）先回 `BaseMac=(...)`，
+要用 `su_candidates` 的候选口令请求 `?Verification_code=<码>`，回 `status=SUCCESS` 才算成功；
+`telnetadmin` 单次登录 → 读 `/sys/class/net/br0/address` 得 MAC → 按 MAC 派生
+5 个 `su` 候选（失败间隔 `--su-wait`，默认 60 秒；3 次错锁 60 秒，与 Telnet 登录共用计数）→
+su 成功后先试 DBus `com.ctc.igd1.SysCmd.GetTAPasswd`（部分新固件直接给出 TA 口令），
+经 8080 `telecomadmin` 登录 + `MU_User_Management.html` 验证；拿不到再走
+`/data/psi` → 反向 `nc`（或 `curl` 上传）导出并校验大小/MD5 → LZW 解码 →
+取 `X_CT-COM_TeleComAccount/Password` → 回 8080 验证（>1000 字节且含 `telecomadmin`）。
+新固件 8080 的 `/` 只回 JS 跳转（探测要看 `/login.html`），`POST /login.cgi` 的
+password 字段为 UTF-8 Base64。**80 端口 LuCI 写死只认 `useradmin`，不要在 80 上验证超管**。
+参数：`--http-port 8080`、`--export auto|nc|curl`、`--pc-ip`、`--listen-port 9001`、
+`--su-wait 60`、`--keep-telnet`（默认收尾 `/distelnet.cgi` 关闭）、`--no-verify`、
+`--json`（stdout 仅 JSON）。退出码：`0` 成功 / `2` 8080 不可达 / `3` Telnet 阶段失败 /
+`4` su 或口令验证失败 / `5` psi 导出或解码失败。结果含明文凭据，注意 `0600` 保存。
+
+收尾关闭 Telnet 时会重探 TCP 端口确认真的关掉，不会只看 `/distelnet.cgi` 的 HTTP 码；
+若端口仍开放会打印明确警告。`su_candidates` 已收录公开 2026-01 五表算法的完整
+5 张表（CT1–CT5）；`_su_attempt` 的 root 复核在 busybox 没有 `id` applet 时
+回退读 `/proc/self/status` 的 `Uid:`。
 
 按型号直接跑：
 
@@ -182,10 +231,14 @@ python3 -m ontkit huawei -H 192.168.1.1 -u user -P '贴纸密码' --audit
 python3 models/g7615.py    -H 192.168.1.1 --mode factory
 python3 models/ung853h.py  -H 192.168.1.1 -u user -P '贴纸密码' --extract
 python3 models/hg6201t.py  -H 192.168.1.1 -u useradmin -P '普通用户密码'
+python3 models/tewa768g.py -H 192.168.1.1
+
+python3 models/hg5585f_c.py -H 192.168.1.1 -m AA:BB:CC:DD:EE:FF
+python3 models/fh_pro.py      -H 192.168.1.1        # 烽火 Pro 平台通用入口
 ```
 
-各型号的验证状态见 [ontkit/README.md](ontkit/README.md)：webFac 协议按公开实现移植并已自测，
-其余型号未经真机验证。
+各型号的验证状态见 [ontkit/README.md](ontkit/README.md)（含真机验证与待验证标注）。
+自测：`python3 -m unittest discover -s tests`。
 
 ## 排障
 
@@ -351,6 +404,21 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 | `models/h5_9.py` 实际转到 `ontkit zte`，与主流程能力不一致 | 改为直接调用 `ung220z.main()`，与 README 用法一致 |
 | 真机验证 | H5-9 `V32.AA1.04`：`DevAuthInfo` 的 Level=1、TelnetCfg `TS_UPwd` 等全部提取成功（已脱敏） |
 
+### v1.9（2027-01 天邑 SCTY 电信博通 + 烽火 Pro 平台）
+
+**Python 接口兼容性**　`detect_family()` 的返回值从两项增加到三项。按两项解包的外部脚本会抛出 `ValueError`。
+
+| 机型 / 问题 | 实现 |
+|---|---|
+| 天邑 SCTY 电信博通（TEWA-768G / 708E 等，ty_httpd 8080 + `/data/psi`） | 新增 `ontkit/scty.py` + `ontkit scty` + `models/tewa768g.py`：`GET /entelnet.cgi` 开 Telnet → 单次 `telnetadmin/telnetadmin` 登录 → 读 `/sys/class/net/br0/address`（回退 `eth0`）→ MAC 派生 `su` 候选（失败间隔 `--su-wait` 默认 60s，不做多口令轮试）→ `/data/psi` 反向上传（PC 监听 9001 + 设备 `nc <pc> 9001 < /data/psi`；或设备 `curl --data-binary`，自动回退）→ `wc -c` + `md5sum` 校验 → LZW（offset 60、MSB-first、9→16bit、early change）→ XML 实体还原 → `X_CT-COM_TeleComAccount/Password` → 8080 登录验证（GET 768G / POST 708E 自动适配，超管独占页 `MU_User_Management.html` >1000B 且含 `telecomadmin`）。默认收尾 `/distelnet.cgi` 关闭 Telnet（重探端口确认）。`probe` / `detect_family` 识别 `scty`；`--json` 输出机器可读结果（日志走 stderr）；新增 `tests/test_scty.py` |
+| 天邑 SCTY 新固件（2026-12 真机） | `probe_http` 同时看 `/` 与 `/login.html`（新固件 `/` 只回 JS 跳转）；`enable_telnet` 支持 `BaseMac=(...)` → `?Verification_code=<su 候选>` → `status=SUCCESS`；`login_post` 用 UTF-8 Base64 密码（失败回 404）；`su_candidates` 补全公开五表算法 CT1–CT5；`_su_attempt` 在 busybox 无 `id` applet 时回退读 `/proc/self/status`；`extract` 在 su 后先试 DBus `com.ctc.igd1.SysCmd.GetTAPasswd` 取 TA 口令（psi 没有 `X_CT-COM_TeleComAccount` 时），再回退 `/data/psi` 流程 |
+| 烽火 Pro 平台（HG5585F-C / 中国联通智能网关，2026-12 真机） | 新增 `ontkit/fiberhome_pro.py` + `ontkit fiberhome-pro` + `models/hg5585f_c.py`：`GET /fh_api/tmp/FHNCAPIS?ajaxmethod=get_refresh_sessionid` 免认证探测（probe / detect_family）；`POST /fh_tool/api` 用 MAC 派生 key/iv（`sha256(MAC)` 摘要按 `2i+2` / `3i+3` 抽 16 个 ASCII 字符）做 AES-128-CBC；`GetDevInfo` / `GetAdminAccount` / `GetTelnetInfo` 只读，`--enable-telnet` 才调 `TelnetEnable`（原本已开的端口不动，默认只把本次开启的关回）；RPC 失败按 `http_<码>` / `timeout` / `decrypt_failed` / `rpc_result_nonzero` 等分别报告。实测：80 端口可用、8080 未监听，`GetAdminAccount` 返回 `adminname` / `adminpwd`；`/cgi-bin/ajax` 与 `web_get_brmad` 均 403，MAC 需 `-m` 提供。新增 `tests/test_fiberhome_pro.py` |
+| 烽火 Pro 的可选依赖 | `cryptography` 改为可选依赖。新增的 `ontkit/aes.py` 使用标准库实现 AES-128-CBC 和 PKCS7 填充。`tests/test_aes.py` 包含两种实现的一致性测试。 |
+| 烽火 Pro 的 MAC 获取 | `discover_mac()` 从本机邻居表（`ip neigh` / `arp -n` / Windows `arp -a`）读设备 MAC，同网段时不用翻背签；`mac_candidates()` 再补 ±1 候选（标签 MAC 与 br0 常差 1），换对会在日志里说明实际用了哪个 |
+| `detect_family` 返回命中端口 | `detect_family()` 改为返回 `(family, 说明, 命中端口)`；`main()` 用命中端口分发（8080 命中的 `fiberhome_pro` 不再打到 80）；`ontkit probe` 的提示命令附 `-p` / `--http-port`；`scty` 也接入主脚本识别与分发 |
+
+实测记录：天邑 SCTY 新固件（上海电信，ty_httpd 8080 + LuCI 80）与烽火 Pro 平台（上海联通定制智能网关，`CH_CU/Shanghai`，V03.00.M0000）均按上述流程拿到超管口令，Telnet 开关读完即复位；旧版 TEWA-768G / 708E 的 `su` 候选与 psi 流程仍待真机复现。
+
 ### v1.7（2026-12 Windows 批处理换行 / 新固件 SHA256 表单）
 
 | Issue | 问题 | 修复 |
@@ -478,7 +546,7 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 
 ## 机型兼容性
 
-> **UNG220Z 与 HG6201T 经过真机验证。** 其余型号来自社区公开案例或 issue 日志，
+> **UNG220Z、HG6201T、HG6145D1、HG5585F-C（烽火 Pro）、天邑 SCTY（新固件）经过真机验证。** 其余型号来自社区公开案例或 issue 日志，
 > 标注 📄 表示「有别人的成功记录，但我没有复现」。
 
 | 型号 | 状态 | 关键方法 | 来源 |
@@ -486,9 +554,12 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 | UNG220Z | ✅ 真机验证 | `telnet.gch` → 越权读账号 → `sidbg` 解密 | 本项目实测 |
 | HN8141N | ⚠️ 部分（仅登录） | 华为 e8-c，原生界面在 **8080**（80 是电信 LuCI 门户）；普通账号可登录，未找到开 Telnet 入口 | [issue #64](https://github.com/Hut-hzf/ung220z-tool/issues/64) |
 | HG6142A-C | ⚠️ 部分（只读） | 烽火联通 `/cgi-bin/ajax` 后端：`sha256` 登录后可读超管账号名与 WAN 表；未找到超管口令接口 | [issue #46](https://github.com/Hut-hzf/ung220z-tool/issues/46) |
+| 烽火 HG5585F-C | ✅ 真机验证 | 烽火 Pro 平台：`/fh_tool/api` 未认证 RPC，MAC 派生 AES-128-CBC → `GetAdminAccount` 读超管口令；probe 用 `/fh_api` 的 `get_refresh_sessionid` | 本项目实测 / `models/hg5585f_c.py` |
+| 中国联通智能网关（烽火 Pro 平台） | ✅ 真机验证 | 同 Pro 平台：probe 靠 `/fh_api/tmp/FHNCAPIS?ajaxmethod=get_refresh_sessionid` 判定；`/cgi-bin/ajax`、`/webFac` 均 403，8080 未监听；`-m` 给背签 MAC → `GetAdminAccount` 读出超管口令 `CUAdmin`；`--enable-telnet` 开关 23 并自动恢复 | 本项目实测（上海联通 CH_CU/SH，V03.00.M0000 / WKE2.094.906）/ `models/fh_pro.py` |
 | UNG300Z | 📄 社区实测 | 九联/四川移动：与 UNG220Z 同流程，`telnet.gch` → Web 读 `DevAuthInfo` | [issue #62](https://github.com/Hut-hzf/ung220z-tool/issues/62) |
 | SG651H | 📄 社区实测 | 星网锐捷/联通：免登录 `/hidden_cmd.gch?pwd=aDm8H%25MdA` 命令页 → `sidbg 1 DB decry` → 分片取回配置 | [issue #87](https://github.com/Hut-hzf/ung220z-tool/issues/87) |
 | TEWA-7100A | ⚠️ 需浏览器 token | 天邑/移动 HGS：`/getObjs` 读 Telnet 凭据 → 开 Telnet → `grep lastgood.xml` 取 `aucTeleAccount*`；**登录接口未公开** | [issue #51](https://github.com/Hut-hzf/ung220z-tool/issues/51) |
+| TEWA-768G / 天邑 SCTY（新固件） | ✅ 真机验证（2026-12 新固件） | 天邑/电信 SCTY 博通：`entelnet.cgi`（新固件要 `?Verification_code=<su候选>`）→ Telnet `telnetadmin` → MAC 派生 5 个 `su`（CT1–CT5）→ DBus `SysCmd.GetTAPasswd` 或 `/data/psi` 解 LZW → 取超管口令 → 8080 超管页验证；`ontkit scty` / `models/tewa768g.py` | 本项目实测（新固件）+ 公开五表算法 |
 | H5-9 | ✅ 真机验证（V32.AA1.04 新版） | 吉比特/中兴：旧固件走 `telnet.gch`；新版 `telnet.gch` 404 时自动走 `td.gch` → Telnet → 按表读 `DevAuthInfo`；8080 无 webFac | [issue #48](https://github.com/Hut-hzf/ung220z-tool/issues/48)、[新版入口](https://www.right.com.cn/forum/thread-8491164-1-1.html) |
 | UNG953h1-S | 📄 公开案例 | Telnet 默认 `useradmin/useradmin`；配置解密用 `lastgood.xml` | [cnblogs](https://www.cnblogs.com/Prego/p/22631311) |
 | HG6042A1 | 📄 公开案例 | **烽火**：`/cgi-bin/telnetenable.cgi?telnetenable=1&key=<MAC>`，登录 `admin/Fh@<MAC后6位>`，`load_cli factory` → `show admin_pwd` | [阿凡博客](https://blog.iafan.com/post-6.html) |
@@ -548,6 +619,29 @@ python3 models/hg6145d1.py -H 192.168.1.1 -m AA:BB:CC:DD:EE:FF
 | `ontkit probe` 把设备判成 `zte` | 8080 上的 Jetty 对任意路径都回 `200 no_cmd_match`，旧版据此误判成 webFac。已修：应答为 `no_cmd_match` 时不计入 `zte-factory` |
 | 脚本登录 `/cgi-bin/ajax` 报 502 | 该 CGI 只吃 HTTP/1.0；HTTP/1.1 keep-alive 会 502。浏览器登录不受影响，脚本用 `curl --http1.0` 或 `Connection: close` |
 | `show admin_pwd` 与 Web 登录口令是否一致 | 一致：`telecomadmin` + `show admin_pwd` 的值，可回灌 `/cgi-bin/ajax` 的 `ajaxmethod=do_login`（密码 base64）验证，返回 `login_result:0` |
+
+### 烽火 Pro 平台（HG5585F-C，真机验证）
+
+上海联通 V03.00.M0000、硬件 WKE2.094.906 实测；与上面 `telnetenable.cgi` 是不同后端：
+
+```bash
+python3 -m ontkit fiberhome-pro -H 192.168.1.1 -m AA:BB:CC:DD:EE:FF
+```
+
+- probe：`GET /fh_api/tmp/FHNCAPIS?ajaxmethod=get_refresh_sessionid` → `{"sessionid": "..."}`（免认证；连续快查可能返回 204/429，工具会退避重试并区分“限流”与“不是 Pro”）。
+- `GET/POST /fh_api` 命中端口会随 `probe` / `detect_family` 一起传递（8080 上命中时后续命令自动带 `-p 8080`）。
+- 用 MAC（12 位大写）派生 AES key/iv：`d = sha256(MAC).hexdigest()`，`key = d[2i+2]`，`iv = d[3i+3]`
+- `POST /fh_tool/api`，body = `Base64(AES-128-CBC-PKCS7({"index":"1","func":"..."}))`，`Content-Type: text/plain`
+- `GetDevInfo` → 型号/版本/SN；`GetAdminAccount` → `adminname` / `adminpwd`（超管口令）
+- `GetTelnetInfo` → `info4` 为 su 口令（本机 info1/info2/info3 为空）；`TelnetEnable`（`telnet=1/0`）可开关 23
+- 本机 80 可用、8080 未监听；`/cgi-bin/ajax`、`web_get_brmad` 均 403（不是 `/cgi-bin/ajax` 后端，MAC 也不能自动读）
+- `--enable-telnet` 只在 23 未开时调 `TelnetEnable(1)`（原本已开不动）；默认读完只把本次开启的关回 `0`，不会把原本已开的 Telnet 关掉；RPC `result` 非 0 会报错，失败原因（`http_403` / `decrypt_failed` / `rpc_result_nonzero` …）与 `no_admin_password` 分开输出
+
+MAC 现在可以自动找：设备与本机同网段时，工具会从邻居表（`ip neigh` / `arp -n` /
+Windows `arp -a`、`ipconfig /arp`）读出 MAC 并在日志里打印；读不到才问你
+（设备在路由后面是正常的）。另外标签 MAC 与 br0 常常差 1，解不开密钥时会自动
+换 `+1` / `-1` 再试，命中哪个会在日志里说明。整条链只依赖标准库，
+`cryptography` 有装只是更快一点。
 
 ### GM232 这类「Telnet 选项时有时无」的机型
 
