@@ -39,6 +39,7 @@ ontkit/             # 多厂商适配包
 └── core.py         #   HTTP 会话 + Telnet 客户端
 models/             # 按型号的入口脚本（自动补默认端口）
 ├── ung853h.py  h3_2.py  g7615.py  hs8145x6.py  b866l1.py
+└── h5_9.py         #   H5-9 主流程入口（含 td.gch 回退）
 ```
 
 ## 一条命令搞定：自动识别 + 分发
@@ -59,7 +60,7 @@ python3 ung220z.py
 
 | 识别结果 | 走的引擎 | 需要输入 |
 |---|---|---|
-| `zte` | `telnet.gch` → Telnet → `sidbg` 解密 | 用户名 + 密码 |
+| `zte` | `telnet.gch`（H5-9 自动回退 `td.gch`）→ Telnet → `sidbg` 解密 | 用户名 + 密码 |
 | `fiberhome` | `telnetenable.cgi?key=<MAC>` → `admin/Fh@<MAC后6位>` | MAC |
 | `huawei` | 探测 `/` 与 `/cu.html` → 按账号类型登录；`--audit` 只读枚举菜单 | 用户名 + 密码（默认不猜口令） |
 | `hsan` | HSAN webcmcc 引擎（DH 会话密钥） | 无 |
@@ -148,13 +149,13 @@ python3 ung220z.py -i 192.168.1.1 -u user -p '你的密码' --no-browser
 
 - Python 3.8+
 - 标准库即可，无需 pip 安装
-- 设备已开启 Telnet（脚本会自动通过 `telnet.gch` 尝试开启）
+- 设备已开启 Telnet（脚本会自动通过 `telnet.gch` 尝试开启；H5-9 新固件自动回退 `td.gch`）
 
 ## 原理说明
 
 | 环节 | 说明 |
 |---|---|
-| 开 Telnet | `GET /usr=<user>&psw=<pass>&cmd=1&telnet.gch`，返回 `TelnetSet Success!` 即成功 |
+| 开 Telnet | 默认 `GET /usr=<user>&psw=<pass>&cmd=1&telnet.gch`；H5-9 V32.AA1.04+ 的该接口已移除，自动回退固件内置 `td.gch` 入口 |
 | Web 登录 | 密码前端只做 base64，`Frm_Logintoken` 每次响应递增，必须回填实时值 |
 | 配置解密 | `sidbg 1 DB decry` 无口令即可解密，得到明文 XML |
 | root 口令 | `/etc/shadow` 中为 SHA-256 crypt，工具会用常见出厂口令比对 |
@@ -190,12 +191,27 @@ python3 models/hg6201t.py  -H 192.168.1.1 -u useradmin -P '普通用户密码'
 
 ### `telnet.gch` 返回 404
 
-说明该固件没有这个接口，**不是九联/吉比特的 `.gch` 体系**，本脚本的开启方式不适用。
-脚本会打印设备指纹（`Server` 头 + 页面标题）帮助判断。下一步：
+先看设备指纹。**吉比特/中兴 H5-9（title=`H5-9`）** 的 V32.AA1.04/A1.05 固件已经移除了
+`telnet.gch`，但保留了固件内置的 `td.gch` 入口；主脚本会检测标题并自动回退：
+
+```text
+telnet.gch → 404
+指纹 title=H5-9
+GET /11=<固件 token>&cmd=1&td.gch → 101
+Telnet → sidbg 解密 → 按表读取 DevAuthInfo
+```
+
+该机型 `:8080` 只是返回 `no_cmd_match` 的服务，**没有 webFac 工厂口**，不要用
+`ontkit zte --mode factory`。可以直接运行：
 
 ```bash
-python3 -m ontkit probe -H 192.168.1.1          # 识别固件家族
-python3 -m ontkit zte   -H 192.168.1.1 -p 8080  # 中兴系（webFac 工厂模式）
+python models/h5_9.py -i 192.168.1.1 -u user -p '贴纸密码' --no-browser
+```
+
+其他非 H5-9 固件如果 `telnet.gch` 返回 404，再按指纹继续排查：
+
+```bash
+python3 -m ontkit probe -H 192.168.1.1          # 识别固件家族与建议入口
 python3 -m ontkit huawei -H 192.168.1.1 -u user -P '贴纸密码' --audit  # 华为系（ssmp）
 ```
 
@@ -301,7 +317,7 @@ python3 models/g7611v2.py -H 192.168.1.1 --mode factory --set-admin 'CMCCAdmin:a
 |---|---|---|
 | 星网锐捷 SG651H | [#87](https://github.com/Hut-hzf/ung220z-tool/issues/87) | 成都联通：免登录 `hidden_cmd.gch` 命令页可直接 `sidbg` 解密取超密；已实现（v1.6） |
 | 九联 UNG300Z | [#62](https://github.com/Hut-hzf/ung220z-tool/issues/62) | 四川移动，`ung220z.py` 主流程一次跑通；`:80` 是 `.gch`，`:8080` 的 `/webFac` 才是工厂口 |
-| 吉比特/中兴 H5-9 | [#48](https://github.com/Hut-hzf/ung220z-tool/issues/48) | 广东移动 V32.AA1.04，未改代码直接跑通；配置约 498 KB，Telnet 传输截断（PR #45 已修） |
+| 吉比特/中兴 H5-9 | [#48](https://github.com/Hut-hzf/ung220z-tool/issues/48) / [恩山](https://www.right.com.cn/forum/thread-8491164-1-1.html) | 两种 V32.AA1.04 固件：旧版 `telnet.gch` 直接开；新版移除 `telnet.gch`，自动回退 `td.gch`（101），Telnet 后用 `sidbg` 解密、按表读取大配置；`:8080` 非 webFac |
 | TEWA-7100A | [#51](https://github.com/Hut-hzf/ung220z-tool/issues/51) | 已实现（v1.5）：`getObjs/setObjs` 取 Telnet 凭据 → 开 Telnet → 读 `lastgood.xml`；**登录接口未公开，需浏览器 token** |
 | 华为 HN8341N-C（WO-27） | [#39](https://github.com/Hut-hzf/ung220z-tool/issues/39) | 断光纤重置后用默认 `CUAdmin` 登 `/cu.html` 完成改桥接（经验贴，不是取密） |
 
@@ -324,6 +340,16 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 等也报失败，目前均未适配。
 
 ## 修复记录
+
+### v1.8（2026-12 H5-9 V32.AA1.04 新固件 / 大配置按表读取）
+
+| 问题 | 修复 |
+|---|---|
+| H5-9 新版移除 `telnet.gch`，主流程返回 404 | `ung220z.py` 通过 Web 标题识别 H5-9，自动回退固件内置 `td.gch` 入口（返回 101）；Telnet 优先尝试该固件内置口令，仍支持 `--telnet-password` 覆盖 |
+| H5-9 大配置整文件 `cat` 会被 Telnet 截断，导致一条凭据也解析不到 | `Cfg` 超过 256 KB 时改为在设备端逐表 `sed` 读取，不再下载完整 XML；小配置保留一次性读取；检测到小文件意外截断时同样自动回退 |
+| 8080 开放被误建议为 webFac 工厂模式 | `fingerprint`、`suggest_from_fingerprint` 与 `ontkit probe` 对 H5-9 给出主流程建议，明确 8080 是 `no_cmd_match` 而非工厂口 |
+| `models/h5_9.py` 实际转到 `ontkit zte`，与主流程能力不一致 | 改为直接调用 `ung220z.main()`，与 README 用法一致 |
+| 真机验证 | H5-9 `V32.AA1.04`：`DevAuthInfo` 的 Level=1、TelnetCfg `TS_UPwd` 等全部提取成功（已脱敏） |
 
 ### v1.7（2026-12 Windows 批处理换行 / 新固件 SHA256 表单）
 
@@ -463,7 +489,7 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 | UNG300Z | 📄 社区实测 | 九联/四川移动：与 UNG220Z 同流程，`telnet.gch` → Web 读 `DevAuthInfo` | [issue #62](https://github.com/Hut-hzf/ung220z-tool/issues/62) |
 | SG651H | 📄 社区实测 | 星网锐捷/联通：免登录 `/hidden_cmd.gch?pwd=aDm8H%25MdA` 命令页 → `sidbg 1 DB decry` → 分片取回配置 | [issue #87](https://github.com/Hut-hzf/ung220z-tool/issues/87) |
 | TEWA-7100A | ⚠️ 需浏览器 token | 天邑/移动 HGS：`/getObjs` 读 Telnet 凭据 → 开 Telnet → `grep lastgood.xml` 取 `aucTeleAccount*`；**登录接口未公开** | [issue #51](https://github.com/Hut-hzf/ung220z-tool/issues/51) |
-| H5-9 | 📄 社区实测 | 吉比特/中兴，广东移动 V32.AA1.04：主流程直接跑通；8080 无 webFac，别用工厂模式 | [issue #48](https://github.com/Hut-hzf/ung220z-tool/issues/48) |
+| H5-9 | ✅ 真机验证（V32.AA1.04 新版） | 吉比特/中兴：旧固件走 `telnet.gch`；新版 `telnet.gch` 404 时自动走 `td.gch` → Telnet → 按表读 `DevAuthInfo`；8080 无 webFac | [issue #48](https://github.com/Hut-hzf/ung220z-tool/issues/48)、[新版入口](https://www.right.com.cn/forum/thread-8491164-1-1.html) |
 | UNG953h1-S | 📄 公开案例 | Telnet 默认 `useradmin/useradmin`；配置解密用 `lastgood.xml` | [cnblogs](https://www.cnblogs.com/Prego/p/22631311) |
 | HG6042A1 | 📄 公开案例 | **烽火**：`/cgi-bin/telnetenable.cgi?telnetenable=1&key=<MAC>`，登录 `admin/Fh@<MAC后6位>`，`load_cli factory` → `show admin_pwd` | [阿凡博客](https://blog.iafan.com/post-6.html) |
 | GM232 | 📄 公开案例 | `telnet.gch` **必须把 `%` 编码成 `%25`**；Telnet 口令在 `config.bin` 备份里（RouterPassView 搜 `TS_UPwd`） | [萝卜头论坛](https://bbs.luobotou.org/forum.php?mod=viewthread&tid=49623) |

@@ -141,3 +141,120 @@ class CuHiddenFamilyTests(unittest.TestCase):
             fam, detail = ung220z.detect_family("192.0.2.1")
         self.assertEqual(fam, "cu_hidden")
         self.assertIn("hidden_cmd", detail)
+
+class H59CompatibilityTests(unittest.TestCase):
+    def test_td_gch_success_returns_true_and_forwards_timeout(self):
+        seen = []
+
+        def fake_get(url, timeout=8):
+            seen.append((url, timeout))
+            return "<HTML><H2>101</H2></HTML>"
+
+        with patch.object(ung220z, "http_get", side_effect=fake_get):
+            ok = ung220z.enable_telnet_h5_9("192.0.2.1", timeout=7.5)
+
+        self.assertTrue(ok)
+        self.assertEqual(seen, [(
+            "http://192.0.2.1/11=%s&cmd=1&td.gch" % ung220z.H5_9_TD_TOKEN,
+            7.5,
+        )])
+
+    def test_td_gch_non_101_response_fails(self):
+        with patch.object(ung220z, "http_get", return_value="<H2>403</H2>"):
+            self.assertFalse(ung220z.enable_telnet_h5_9("192.0.2.1"))
+
+    def test_fingerprint_marks_h5_9_title(self):
+        class Response:
+            headers = {"Server": "Mini web server 1.0 ZTE corp 2005.",
+                       "Content-Type": "text/html; charset=utf-8"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b"<title>H5-9</title><script>getpage.gch</script>"
+
+        with patch.object(ung220z.urllib.request, "urlopen", return_value=Response()):
+            hits = ung220z.fingerprint("192.0.2.1")
+        self.assertIn("H5-9", hits)
+
+    def test_h5_9_hint_does_not_recommend_factory_mode(self):
+        lines = []
+        with patch.object(ung220z, "log",
+                          side_effect=lambda tag, msg: lines.append((tag, msg))):
+            ung220z.suggest_from_fingerprint(["中兴 .gch 系", "H5-9"], "192.0.2.1")
+        text = "\n".join(msg for _, msg in lines)
+        self.assertIn("不要尝试 :8080 工厂模式", text)
+        self.assertNotIn("ontkit zte", text)
+
+
+class CfgReadStrategyTests(unittest.TestCase):
+    TABLE = ('<Tbl name="DevAuthInfo" RowCount="1">\n'
+             '<Row No="0">\n'
+             '<DM name="ViewName" val="IGD.AU1"/>\n'
+             '<DM name="User" val="admin"/>\n'
+             '<DM name="Pass" val="test-pass"/>\n'
+             '<DM name="Level" val="1"/>\n'
+             '</Row>\n'
+             '</Tbl>\n')
+
+    class FakeTelnet:
+        def __init__(self, size, raw="", table="", scalar=""):
+            self.size = size
+            self.raw_xml = raw
+            self.table_xml = table
+            self.scalar_xml = scalar
+            self.commands = []
+
+        def run(self, cmd, timeout=15):
+            self.commands.append(cmd)
+            if cmd.startswith("wc -c "):
+                return "%d %s" % (self.size, ung220z.CFG_DEC)
+            if cmd.startswith("cat "):
+                return self.raw_xml
+            if cmd.startswith("sed -n '/<Tbl "):
+                return self.table_xml
+            if cmd.startswith("sed -n '/<DM "):
+                return self.scalar_xml
+            return ""
+
+    def test_large_config_reads_tables_without_cat(self):
+        tn = self.FakeTelnet(555232, table=self.TABLE)
+        cfg = ung220z.Cfg(tn, timeout=30)
+        rows = cfg.rows("DevAuthInfo")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["User"], "admin")
+        self.assertFalse(any(c.startswith("cat ") for c in tn.commands))
+        self.assertTrue(any("sed -n '/<Tbl name=\"DevAuthInfo\"/" in c
+                            for c in tn.commands))
+
+    def test_large_config_scalar_uses_sed(self):
+        tn = self.FakeTelnet(
+            555232,
+            scalar='<DM name="TS_UPwd" val="test-telnet-pass"/>\n',
+        )
+        cfg = ung220z.Cfg(tn, timeout=30)
+        self.assertEqual(cfg.scalar("TS_UPwd"), "test-telnet-pass")
+        self.assertFalse(any(c.startswith("cat ") for c in tn.commands))
+
+    def test_small_config_is_downloaded_once(self):
+        raw = "<Config>\n%s\n<DM name=\"TS_UPwd\" val=\"abcd\"/>\n</Config>" % self.TABLE
+        tn = self.FakeTelnet(len(raw), raw=raw)
+        cfg = ung220z.Cfg(tn, timeout=30)
+        self.assertEqual(cfg.rows("DevAuthInfo")[0]["Pass"], "test-pass")
+        self.assertEqual(cfg.rows("DevAuthInfo")[0]["User"], "admin")
+        self.assertEqual(cfg.scalar("TS_UPwd"), "abcd")
+        self.assertEqual(sum(c.startswith("cat ") for c in tn.commands), 1)
+        self.assertFalse(any(c.startswith("sed -n ") for c in tn.commands))
+
+    def test_small_config_truncation_falls_back_to_table_read(self):
+        tn = self.FakeTelnet(5000, raw="<Config><Tbl name=\"DevAuthInfo\">",
+                             table=self.TABLE)
+        cfg = ung220z.Cfg(tn, timeout=30)
+        rows = cfg.rows("DevAuthInfo")
+        self.assertEqual(rows[0]["Level"], "1")
+        self.assertTrue(any(c.startswith("cat ") for c in tn.commands))
+        self.assertTrue(any(c.startswith("sed -n '/<Tbl ") for c in tn.commands))

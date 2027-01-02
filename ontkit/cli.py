@@ -35,6 +35,7 @@ def cmd_probe(a):
         return 2
 
     verdict = []
+    titles = []
     for port in [p for p in found if p != 443]:
         try:
             scheme = "http"
@@ -45,7 +46,9 @@ def cmd_probe(a):
             log("WARN", "%d 端口 HTTP 异常：%s" % (port, e))
             continue
         title = re.search(r"<title>([^<]*)</title>", body, re.I)
-        log("HTTP", ":%d → %d  title=%s  size=%d" % (port, st, title.group(1) if title else "-", len(body)))
+        title_text = title.group(1).strip() if title else "-"
+        titles.append(title_text)
+        log("HTTP", ":%d → %d  title=%s  size=%d" % (port, st, title_text, len(body)))
         low = body.lower()
         if "getpage.gch" in low or "frm_logintoken" in low:
             verdict.append("zte(.gch)")
@@ -193,6 +196,11 @@ def cmd_probe(a):
     if family == "huawei" and _e8c_token():
         log("HINT", "华为 e8-c 原生界面在 8080（issue #64）：")
         log("HINT", "  python3 -m ontkit huawei -H %s -p 8080 -u useradmin" % a.host)
+        return 0
+    if any(t.upper().startswith("H5-9") for t in titles):
+        log("HINT", "H5-9 的 .gch 固件请走主流程（已适配 telnet.gch / td.gch 两条路径）：")
+        log("HINT", "  python ung220z.py -i %s -u user -p '贴纸密码' --no-browser" % a.host)
+        log("INFO", "该机型 :8080 不是 webFac 工厂口，无需尝试工厂模式")
         return 0
     if "zte(mini)" in verdict and family == "unknown":
         log("WARN", "中兴 Mini web server 但没有 .gch 特征，可能是不带 telnet.gch 的定制固件")
