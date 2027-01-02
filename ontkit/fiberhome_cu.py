@@ -6,8 +6,8 @@
 不要混用。
 
 已确认的接口（来自 issue #46 实测）：
-  * `GET  /cgi-bin/ajax?ajaxmethod=get_login_user`
-       → JSON，含 `sessionid`、`ModelName`
+  * `GET  /cgi-bin/ajax?ajaxmethod=get_login_user&tkn=<User-Agent>`
+       → JSON，含 `sessionid`、`ModelName`（江苏版强制 tkn 与 UA 一致）
   * `POST /cgi-bin/ajax`
        body: `username=&loginpd=<sha256(明文) 小写 hex>&port=0&sessionid=&ajaxmethod=do_login`
   * `GET  ?ajaxmethod=get_username`
@@ -21,9 +21,10 @@
 """
 import hashlib
 import json
+import time
 import urllib.parse
 
-from .core import Http, log
+from .core import Http, UA, log
 
 LOGIN_PATH = "/cgi-bin/ajax"
 SHA256_PREFIX = "sha256"
@@ -83,7 +84,9 @@ class CuAjax:
 
     # ── 基础请求 ──
     def _get(self, method, **params):
-        q = {"ajaxmethod": method}
+        # 新版固件（江苏联通，issue #46 评论）要求 tkn 必须存在且等于请求头
+        # 里的 User-Agent；湖北版不校验，多带一个参数不影响。
+        q = {"ajaxmethod": method, "tkn": UA}
         if self.sessionid:
             q["sessionid"] = self.sessionid
         q.update({k: str(v) for k, v in params.items() if v is not None})
@@ -128,6 +131,14 @@ class CuAjax:
             res = {}
         ok = (st == 200 and str(res.get("result", "")) in ("1", "true", "True")) \
             or "sessionid" in res
+        explicit_fail = "result" in res and str(res.get("result")) in ("0", "false", "False")
+        if not ok and not explicit_fail:
+            # 江苏联通版（issue #46 评论）：do_login 的响应不能直接用来判定，
+            # 真实流程是再次 get_login_user → is_logined.cgi → get_heartbeat。
+            # 这里按该顺序确认，并允许用 get_username 兜底；
+            # 但响应明确 result=0/ false 时就是口令错误，不能再兜底。
+            self._get("get_login_user")
+            ok = self._is_logined() or self._probe_logged_in()
         if ok:
             self.logged_in = True
             if res.get("sessionid"):
@@ -136,6 +147,31 @@ class CuAjax:
             return "ok"
         log("AUTH", "CU ajax 登录失败（result=%r）" % res.get("result"))
         return "bad"
+
+    def _is_logined(self):
+        """GET /cgi-bin/is_logined.cgi?_=<rand>&tkn=<UA>，解析 result。"""
+        try:
+            body, st = self.http.get(
+                "/cgi-bin/is_logined.cgi?_=%s&tkn=%s" % (time.time(), urllib.parse.quote(UA, safe="")))
+        except Exception as e:
+            log("DEBUG", "is_logined.cgi 失败：%s" % e)
+            return False
+        data = _parse_json(body)
+        if isinstance(data, dict):
+            if str(data.get("result", "")) in ("1", "true", "True"):
+                return True
+            if data.get("login") is True:
+                return True
+        return False
+
+    def _probe_logged_in(self):
+        """兜底：能读到 get_username（common_user/admin_user）就说明登录态有效。"""
+        try:
+            data = self.get_username()
+        except Exception:
+            return False
+        return isinstance(data, dict) and bool(
+            data.get("common_user") or data.get("admin_user"))
 
     # ── 只读接口 ──
     def get_username(self):

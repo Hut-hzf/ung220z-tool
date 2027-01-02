@@ -16,8 +16,10 @@ class FakeHttp:
         self.pages = pages
         self.post_reply = post_reply
         self.posted = []
+        self.paths = []
 
     def get(self, path, raw=False):
+        self.paths.append(path)
         for needle, value in self.pages.items():
             if needle in path:
                 return (json.dumps(value), 200)
@@ -90,3 +92,35 @@ class RunTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TknTests(unittest.TestCase):
+    """issue #46 评论：江苏版强制 tkn 存在且等于 User-Agent。"""
+
+    def test_all_ajax_gets_carry_tkn(self):
+        c = make(RunTests.pages, {"result": "1"})
+        c.fingerprint()
+        c.get_username()
+        self.assertTrue(c.http.paths)
+        for path in c.http.paths:
+            self.assertIn("tkn=", path)
+
+
+class LoginFallbackTests(unittest.TestCase):
+    """do_login 响应不能直接判定时，走 get_login_user/is_logined/get_username 确认。"""
+
+    def test_fallback_via_get_username(self):
+        pages = {"get_login_user": {"sessionid": "S1"},
+                 "get_username": {"common_user": "user", "admin_user": "CUAdmin"}}
+        c = make(pages, {})
+        self.assertEqual(c.login("user", "pw"), "ok")
+
+    def test_fallback_via_is_logined(self):
+        pages = {"get_login_user": {"sessionid": "S1"},
+                 "is_logined": {"result": "1"}}
+        c = make(pages, {})
+        self.assertEqual(c.login("user", "pw"), "ok")
+
+    def test_no_login_state_stays_bad(self):
+        c = make({"get_login_user": {"sessionid": "S1"}}, {})
+        self.assertEqual(c.login("user", "pw"), "bad")

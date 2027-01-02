@@ -415,6 +415,7 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 | 烽火 Pro 平台（HG5585F-C / 中国联通智能网关，2026-12 真机） | 新增 `ontkit/fiberhome_pro.py` + `ontkit fiberhome-pro` + `models/hg5585f_c.py`：`GET /fh_api/tmp/FHNCAPIS?ajaxmethod=get_refresh_sessionid` 免认证探测（probe / detect_family）；`POST /fh_tool/api` 用 MAC 派生 key/iv（`sha256(MAC)` 摘要按 `2i+2` / `3i+3` 抽 16 个 ASCII 字符）做 AES-128-CBC；`GetDevInfo` / `GetAdminAccount` / `GetTelnetInfo` 只读，`--enable-telnet` 才调 `TelnetEnable`（原本已开的端口不动，默认只把本次开启的关回）；RPC 失败按 `http_<码>` / `timeout` / `decrypt_failed` / `rpc_result_nonzero` 等分别报告。实测：80 端口可用、8080 未监听，`GetAdminAccount` 返回 `adminname` / `adminpwd`；`/cgi-bin/ajax` 与 `web_get_brmad` 均 403，MAC 需 `-m` 提供。新增 `tests/test_fiberhome_pro.py` |
 | 烽火 Pro 的可选依赖 | `cryptography` 改为可选依赖。新增的 `ontkit/aes.py` 使用标准库实现 AES-128-CBC 和 PKCS7 填充。`tests/test_aes.py` 包含两种实现的一致性测试。 |
 | 烽火 Pro 的 MAC 获取 | `discover_mac()` 从本机邻居表（`ip neigh` / `arp -n` / Windows `arp -a`）读设备 MAC，同网段时不用翻背签；`mac_candidates()` 再补 ±1 候选（标签 MAC 与 br0 常差 1），换对会在日志里说明实际用了哪个 |
+| 烽火 HG6142A-C 江苏联通（issue #46 评论） | `fiberhome_cu` 所有 ajax GET 带 `tkn=<User-Agent>`（与请求头一致）；`do_login` 响应无法判定时按真实流程 `get_login_user → is_logined.cgi → get_username` 复核，但响应明确 `result=0` 时仍判失败 |
 | `detect_family` 返回命中端口 | `detect_family()` 改为返回 `(family, 说明, 命中端口)`；`main()` 用命中端口分发（8080 命中的 `fiberhome_pro` 不再打到 80）；`ontkit probe` 的提示命令附 `-p` / `--http-port`；`scty` 也接入主脚本识别与分发 |
 
 实测记录：天邑 SCTY 新固件（上海电信，ty_httpd 8080 + LuCI 80）与烽火 Pro 平台（上海联通定制智能网关，`CH_CU/Shanghai`，V03.00.M0000）均按上述流程拿到超管口令，Telnet 开关读完即复位；旧版 TEWA-768G / 708E 的 `su` 候选与 psi 流程仍待真机复现。
@@ -517,7 +518,17 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 - [@Steve5wutongyu6](https://github.com/Steve5wutongyu6) —— PR [#73](https://github.com/Hut-hzf/ung220z-tool/pull/73)：
   新增烽火 HG6201T 支持（U 盘备份 → FTP 下载 → 取超管与 Telnet 口令）。
 
+- [@YU-1021](https://github.com/YU-1021) —— PR [#97](https://github.com/Hut-hzf/ung220z-tool/pull/97)：
+  适配 H5-9 V32.AA1.04 新固件（`td.gch` 回退、大配置按表读取、`models/h5_9.py` 走主流程）。
+- [@zjncn](https://github.com/zjncn) —— PR [#96](https://github.com/Hut-hzf/ung220z-tool/pull/96)：
+  支持星网锐捷 SG350HXV3（Telnet setuid shell + 8686 配置容器离线解密）。
+- [@choneer](https://github.com/choneer) —— PR [#94](https://github.com/Hut-hzf/ung220z-tool/pull/94)：
+  新增天邑 SCTY 电信博通与烽火 Pro 平台支持，并把 `detect_family()` 扩展为返回命中端口。
+
 **问题反馈**
+
+- [@anotherkinshi](https://github.com/anotherkinshi) —— [issue #46 评论](https://github.com/Hut-hzf/ung220z-tool/issues/46#issuecomment-8149287555)：
+  抓包给出江苏联通版 `tkn=<User-Agent>` 与 `is_logined.cgi` 登录确认流程，促成了 `fiberhome_cu` 的修复。
 
 - [@xiayejin](https://github.com/xiayejin) —— [issue #86](https://github.com/Hut-hzf/ung220z-tool/issues/86)：
   发现 Windows 批处理是 LF 换行导致 `run.bat` 出错。
@@ -553,7 +564,7 @@ F1855V2（[#69](https://github.com/Hut-hzf/ung220z-tool/issues/69)）、TEWA-272
 |---|---|---|---|
 | UNG220Z | ✅ 真机验证 | `telnet.gch` → 越权读账号 → `sidbg` 解密 | 本项目实测 |
 | HN8141N | ⚠️ 部分（仅登录） | 华为 e8-c，原生界面在 **8080**（80 是电信 LuCI 门户）；普通账号可登录，未找到开 Telnet 入口 | [issue #64](https://github.com/Hut-hzf/ung220z-tool/issues/64) |
-| HG6142A-C | ⚠️ 部分（只读） | 烽火联通 `/cgi-bin/ajax` 后端：`sha256` 登录后可读超管账号名与 WAN 表；未找到超管口令接口 | [issue #46](https://github.com/Hut-hzf/ung220z-tool/issues/46) |
+| HG6142A-C | ⚠️ 部分（只读） | 烽火联通 `/cgi-bin/ajax` 后端：`sha256` 登录后可读超管账号名与 WAN 表（江苏版需 `tkn=<UA>`）；未找到超管口令接口 | [issue #46](https://github.com/Hut-hzf/ung220z-tool/issues/46) |
 | 烽火 HG5585F-C | ✅ 真机验证 | 烽火 Pro 平台：`/fh_tool/api` 未认证 RPC，MAC 派生 AES-128-CBC → `GetAdminAccount` 读超管口令；probe 用 `/fh_api` 的 `get_refresh_sessionid` | 本项目实测 / `models/hg5585f_c.py` |
 | 中国联通智能网关（烽火 Pro 平台） | ✅ 真机验证 | 同 Pro 平台：probe 靠 `/fh_api/tmp/FHNCAPIS?ajaxmethod=get_refresh_sessionid` 判定；`/cgi-bin/ajax`、`/webFac` 均 403，8080 未监听；`-m` 给背签 MAC → `GetAdminAccount` 读出超管口令 `CUAdmin`；`--enable-telnet` 开关 23 并自动恢复 | 本项目实测（上海联通 CH_CU/SH，V03.00.M0000 / WKE2.094.906）/ `models/fh_pro.py` |
 | UNG300Z | 📄 社区实测 | 九联/四川移动：与 UNG220Z 同流程，`telnet.gch` → Web 读 `DevAuthInfo` | [issue #62](https://github.com/Hut-hzf/ung220z-tool/issues/62) |

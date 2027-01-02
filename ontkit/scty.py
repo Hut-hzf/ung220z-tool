@@ -708,7 +708,6 @@ def extract(host, http_port=8080, telnet_port=23, export_method="auto",
     web = SctyWeb(host, port=http_port, timeout=timeout)
     tn = None
     telnet_enabled = False
-    su_password = None
 
     def fail(reason):
         res["reason"] = reason
@@ -780,7 +779,6 @@ def extract(host, http_port=8080, telnet_port=23, export_method="auto",
             tn = None
         if hit is None:
             return fail("su_failed")
-        su_password = hit
         res["su_password"] = hit
 
         # [4b] 部分天邑 SCTY 新固件把超管 TA 口令放在 DBus 里：

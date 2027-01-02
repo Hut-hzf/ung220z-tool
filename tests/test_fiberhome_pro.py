@@ -314,6 +314,7 @@ class DetectFamilyTests(unittest.TestCase):
                                side_effect=lambda ip, p, t=8: p == port_open), \
              mock.patch.object(ung220z, "http_get",
                                return_value="<html>中国联通智能网关</html>"), \
+             mock.patch("ontkit.cu_hidden.probe", return_value=False), \
              mock.patch("ontkit.tewa.probe_status", return_value=False), \
              mock.patch("ontkit.fiberhome_cu.probe_ajax",
                         return_value=(False, "", "")), \
