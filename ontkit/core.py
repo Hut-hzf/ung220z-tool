@@ -12,6 +12,7 @@ import urllib.request
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
 
 _CHARSET_RE = re.compile(r"charset=([A-Za-z0-9_-]+)", re.I)
+_log_file = None
 
 
 def decode_body(raw, ctype=""):
@@ -30,7 +31,17 @@ def decode_body(raw, ctype=""):
 
 
 def log(tag, msg):
-    print("[%s] %-6s %s" % (time.strftime("%H:%M:%S"), tag, msg), flush=True)
+    line = "[%s] %-6s %s" % (time.strftime("%H:%M:%S"), tag, msg)
+    print(line, flush=True)
+    if _log_file:
+        _log_file.write(line + "\n")
+        _log_file.flush()
+
+
+def set_log_file(file_obj):
+    """Set an optional destination that receives the same lines as stdout."""
+    global _log_file
+    _log_file = file_obj
 
 
 class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
